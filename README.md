@@ -1,0 +1,176 @@
+# AegisGraph
+
+Threat-intelligence investigation tool: ingest indicators (IPs, domains, file hashes, CVEs, threat actors) into a
+knowledge graph, then run an AI agent that triages, correlates and reports on them. The dashboard keeps **observed
+graph data** visibly separate from **AI-generated conclusions**.
+
+> Status: working prototype. Read [Limitations](#limitations) before relying on it. All bundled sample data is synthetic.
+
+## Architecture
+
+```
+frontend (React + TS + Vite)  --/api-->  FastAPI (backend/app/main.py, api/)
+                                            |  middleware: request id, size limit, rate limit + API-key auth (security.py)
+                 +--------------------------+--------------------------+
+                 |                          |                          |
+        ingest/parser.py            agents/investigate.py       graph/store.py  GraphStore (networkx, in memory)
+        models.py (Pydantic)        triage | correlate | report         |  write-through
+        validate + normalize        agents/loop.py                     v
+                                    <- LLMClient -> agents/claude.py   graph/persistence.py  SqliteGraphDB (aegis.db)
+                                    agents/tools.py + graph_tools.py
+```
+
+- **Ingest:** `models.py` defines the indicator models (normalization + size limits); `ingest/parser.py` validates a feed record by record.
+- **Graph:** `GraphStore` keeps nodes keyed by `(type, value)` and typed relationships (only `ALLOWED_RELATIONS` are accepted). It is the in-memory working copy used for all queries.
+- **Persistence:** `SqliteGraphDB` (stdlib `sqlite3`, no new dependency) stores nodes and edges. Every new node/edge is written to SQLite *before* it is added in memory, and the store is rebuilt from the file at startup.
+- **Agents:** `run_agent` is a small tool-using loop over an `LLMClient`. Only registered tools run, arguments are validated, tool failures go back to the model as error results, and iterations are capped.
+- **Workflows:** observed facts and numbered evidence (`E1`, `E2`, ...) are built in code from the graph. The model only writes the assessment, and its evidence citations are checked against the real ids. Failures are listed under `gaps`; the observed data is still returned.
+- **API:** thin FastAPI layer with request validation, consistent `{"detail": ...}` errors, structured logs, API-key auth, rate limiting, optional CORS.
+- **Frontend:** dashboard, investigation form and report, interactive graph (hand-written SVG force layout), history.
+
+### Why SQLite
+
+Options considered: a JSON snapshot file (rewrites everything on each change, no crash safety), SQLite, and a server database or graph database (Postgres, Neo4j: a service to run plus a new dependency, and the queries would have to move out of networkx). SQLite is in the standard library, gives atomic durable writes (WAL mode), and slots in under the existing `GraphStore` without changing any query code. The graph still has to fit in memory.
+
+## Setup and run (local)
+
+Requirements: Python 3.11+ and a current Node.js (developed and tested with Python 3.11.9 and Node 26).
+
+```bash
+# backend  ->  http://127.0.0.1:8000  (interactive docs at /docs)
+cd backend
+pip install -r requirements.txt   # runtime only; tests also need requirements-dev.txt
+cp .env.example .env            # optional; see Configuration
+export ANTHROPIC_API_KEY=...    # optional, needed for AI assessments (see Limitations)
+uvicorn app.main:app
+
+# frontend  ->  http://localhost:5173  (proxies /api to :8000)
+cd frontend
+npm install
+npm run dev
+```
+
+The graph is saved to `backend/aegis.db` (relative to where you start the backend) and reloaded on the next start.
+Without `ANTHROPIC_API_KEY` everything works except the AI step, which is reported as unavailable in each report's `gaps`.
+The graph starts empty: use **Load demo data** in the UI (synthetic samples) or `POST /api/ingest`.
+
+### Protecting the API
+
+Authentication is **off** until you set `AEGIS_API_KEYS`, and the backend logs a warning at startup while it is off.
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"   # generate a key
+export AEGIS_API_KEYS=<key>                                    # backend
+export AEGIS_API_KEY=<key>                                     # frontend dev server only (no VITE_ prefix)
+```
+
+Clients send `Authorization: Bearer <key>`. The Vite dev/preview proxy adds that header itself from `AEGIS_API_KEY` (shell or
+`frontend/.env.local`), so the key is never bundled into browser code. Do not put a key in browser-side code: serve the UI
+through a reverse proxy that injects it, or protect the UI with your own login. With `AEGIS_ENV=prod` the backend refuses to start without keys.
+
+## Run with Docker
+
+> **Verification status:** built and run with Docker 29.9.3 / Compose v5.7.1 on Windows 11 (WSL2 backend) on 2026-11-25. Verified: images build, both containers become healthy, UI and `/api/health` answer through nginx, the API enforces the key (401 without or with a wrong key), the proxy injects the key and overrides a client-sent one, the key is absent from the served files, the backend port is not published, data survives `docker compose restart` and `down` + `up`, and compose refuses to start without `AEGIS_API_KEY`. See [Limitations](#limitations) for what remains unverified.
+
+Requires Docker Engine with Compose v2. Two containers, no other services:
+
+| Service | Image | Role |
+|---|---|---|
+| `backend` | `python:3.11-slim` | The API (uvicorn, one worker). SQLite lives in the `aegis-data` volume at `/data`. Not published to the host |
+| `frontend` | `nginx:1.28-alpine` | Serves the built UI on port 80 and proxies `/api` to the backend, adding the API key itself |
+
+```bash
+cp .env.example .env
+# edit .env: set AEGIS_API_KEY (>= 16 chars; generate one with
+#   python -c "import secrets; print(secrets.token_urlsafe(32))" )
+# optional: set ANTHROPIC_API_KEY to enable AI assessments
+docker compose up --build
+```
+
+Open http://localhost:8080. Compose refuses to start if `AEGIS_API_KEY` is unset. The frontend container starts only after the backend reports healthy (`docker compose ps` shows health; `docker compose logs -f backend` shows the JSON request log).
+
+**Demo:** the graph starts empty. Click **Load demo data** (synthetic sample indicators), then **Investigate** `login-update.demo.test`, open the **Graph** tab and select nodes, and look at **History**. Without `ANTHROPIC_API_KEY` the report shows the observed graph evidence and says the AI assessment is unavailable.
+
+**How the key is handled:** `AEGIS_API_KEY` is passed to the backend (as `AEGIS_API_KEYS`) and to the nginx container, where the official image renders `frontend/nginx.conf.template` with it at start-up. nginx adds `Authorization: Bearer <key>` to every proxied `/api` request and overrides any header the browser sent. The key is never part of the built JavaScript or HTML. Consequence: **anyone who can reach the UI port has full API access**. By default the port is bound to `127.0.0.1` only; set `AEGIS_BIND=0.0.0.0` only behind your own authentication and TLS.
+
+**Data:** the graph persists in the `aegis-data` volume. `docker compose down` keeps it; `docker compose down -v` deletes it.
+
+| `.env` variable | Default | Meaning |
+|---|---|---|
+| `AEGIS_API_KEY` | *(required)* | Shared API key (see above) |
+| `ANTHROPIC_API_KEY` | *(empty)* | Enables AI assessments; passed to the backend only |
+| `AEGIS_PORT` / `AEGIS_BIND` | `8080` / `127.0.0.1` | Host port and interface for the UI |
+| `AEGIS_ENV` | `prod` | Environment label; `prod` makes the backend require a key |
+| `AEGIS_LOG_LEVEL`, `AEGIS_ANTHROPIC_MODEL`, `AEGIS_RATE_LIMIT_PER_MINUTE`, `AEGIS_AI_RATE_LIMIT_PER_MINUTE` | as in Configuration | Passed through to the backend |
+
+The frontend sends a strict Content-Security-Policy (`default-src 'self'`, no inline scripts or styles), `nosniff` and `no-referrer`, limits request bodies to 1 MB and allows investigations up to 5 minutes.
+
+## Configuration
+
+Backend settings come from environment variables or `backend/.env` (never commit `.env`).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AEGIS_ENV` | `dev` | Environment label shown by `/api/health`; `prod` requires `AEGIS_API_KEYS` |
+| `AEGIS_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `AEGIS_DATABASE_PATH` | `aegis.db` | SQLite file for the graph. Empty = memory only (nothing persisted) |
+| `AEGIS_API_KEYS` | *(empty)* | Comma-separated bearer keys, each at least 16 characters (several allow rotation). Empty = auth off |
+| `AEGIS_RATE_LIMIT_PER_MINUTE` | `120` | All `/api` requests per client IP, checked before authentication (0 = off) |
+| `AEGIS_AI_RATE_LIMIT_PER_MINUTE` | `10` | `POST /api/investigate` per API key (per IP if auth is off) (0 = off) |
+| `AEGIS_ANTHROPIC_MODEL` | `claude-opus-5-5` | Model used for assessments |
+| `AEGIS_ANTHROPIC_MAX_TOKENS` | `16000` | Max tokens per model turn |
+| `AEGIS_CORS_ORIGINS` | *(empty)* | Comma-separated explicit origins (`https://app.example.com`). Empty = CORS off. `*` is rejected |
+| `AEGIS_MAX_BODY_BYTES` | `1000000` | Max request size, checked from `Content-Length` |
+| `ANTHROPIC_API_KEY` | - | Read directly by the Anthropic SDK; never logged or returned by the API |
+
+Invalid values (a malformed CORS origin, a short API key) stop the app at startup. API keys are held as secrets and never appear in logs or settings dumps.
+
+## API
+
+All endpoints except `/api/health` need `Authorization: Bearer <key>` when keys are configured (401 otherwise; 429 with `Retry-After` when rate limited).
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/health` | Status, app name, environment (always public) |
+| `POST /api/ingest` | `{indicators: [...], relationships?: [{source, relation, target}]}`; per-item results, bad items reported by index. Max 1000 of each |
+| `POST /api/investigate` | `{workflow: triage\|correlate\|report, indicators: ["ip:1.2.3.4", ...], max_hops?}`; 1-20 ids. This is the AI endpoint and has its own rate limit |
+| `GET /api/indicators/{type}:{value}` | One indicator and its relationships (404 if absent) |
+| `GET /api/graph` | Whole graph (nodes and edges) |
+
+Indicator ids look like `ip:203.0.113.7`, `domain:evil.test`, `hash:<hex>`, `cve:CVE-2021-44228`, `actor:Name`.
+Errors are always `{"detail": ...}`; 422 responses never echo the submitted input.
+
+## Security notes
+
+- API keys are compared in constant time, never stored or logged (rate limiting keeps only a short hash), and unauthenticated requests are rejected before their body is parsed.
+- Failed authentication counts against the per-IP limit, which bounds key guessing.
+- Tracebacks and secrets are never returned to clients; unexpected errors give a generic 500 and are logged with a request id (`X-Request-ID`, server-generated).
+- Logs are one JSON object per line on stdout: method, path (no query string or body), status, duration, request id.
+- Inputs are length-bounded and validated; indicator text from feeds is treated as untrusted data in prompts.
+- CORS is off unless origins are configured; credentials are never allowed. Responses carry `nosniff`, `no-referrer` and `no-store` (API) headers.
+- The React UI renders all API text as text (no `dangerouslySetInnerHTML`).
+
+## Tests and checks
+
+```bash
+cd backend  && pip install -r requirements-dev.txt && python -m pytest -q
+cd frontend && npm run typecheck && npm test && npm run build
+```
+
+All LLM tests use mocked clients: no API key or network is needed. Persistence, auth and rate-limit tests build their own app with explicit settings and temporary database files.
+
+## Limitations
+
+- **Docker setup: verified on one host.** Verified as described in the Docker section, on one Windows/WSL2 host, including the UI served by the containers in Chrome (dashboard, investigate with valid, invalid and unknown indicators, graph, history, narrow viewport without horizontal overflow, backend-down error state and Retry recovery, no console errors apart from the expected gateway errors). With the backend stopped, nginx answers 504 after 3 s (`proxy_connect_timeout`). Not checked: Linux or macOS hosts, the empty-graph demo-data button in the container, a live AI assessment (no `ANTHROPIC_API_KEY` was set; reports show observed evidence and say the assessment is unavailable), the narrowest phone widths (the browser window would not go below 500 px), and `AEGIS_BIND=0.0.0.0`.
+- **Docker deployment trade-offs.** One shared key; no TLS (terminate it in front); the backend sees only the nginx container's address, so the per-IP rate limit is one shared budget for all UI users; and it must stay a single backend container.
+- **Live AI integration is unverified.** The Claude adapter has only been exercised with mocks and a fake SDK client; no real API call was ever made. The request shape (including the `server-side-fallback-2026-07-01` beta and `fallbacks="default"`), the prompts and the JSON-reply contract may need adjustment against the live API. If your account or platform rejects the fallback options, remove them in `backend/app/agents/claude.py`.
+- **Persistence is a single-process SQLite file.** The whole graph is also held in memory, so its size is bounded by RAM. Run exactly one backend process: extra workers or instances would each load their own copy and not see each other's writes. There is no encryption at rest, backup, migration tooling (only a schema-version check), or delete/update/retention API: the graph is append-only, and clearing it means deleting the database file. Rows that fail validation on startup are skipped with a logged warning rather than stopping the app.
+- **Only graph nodes and edges are persisted.** Investigation reports are not stored server-side; the UI's history lives in the browser (localStorage), and the dashboard's investigation counts come from it.
+- **Authentication is static shared keys.** There are no users, roles or per-key quotas; rotating means listing the new key next to the old one and restarting. `/api/health`, `/docs` and `/openapi.json` are public. Auth is off by default in `dev`, and a browser cannot hold a key securely (see Protecting the API).
+- **Rate limits are in-memory and per process** (reset on restart). Clients are identified by the direct connection IP: behind a reverse proxy every user shares the proxy's address unless you configure proxy headers yourself. Limits count requests, not cost: one `/api/investigate` request can name up to 20 indicators, each of which may run several model calls.
+- **Requests are serialized.** One lock guards the graph, held for the whole request, including model calls, so concurrent investigations queue.
+- **Body-size limit uses `Content-Length` only.** Chunked requests without that header are not capped by the app; enforce a limit at your proxy.
+- **Fixed relationship vocabulary** (`ALLOWED_RELATIONS` in `backend/app/graph/store.py`).
+- **Browser testing was manual and limited.** The main workflows (dashboard, demo ingest, investigation, unknown-indicator flow, graph select/hover/drag, history, backend-down recovery, a phone-width layout) were exercised once in Chrome 158 on Windows through the Chrome DevTools MCP tools. There is no automated end-to-end suite, and Edge, Firefox, Safari, the light theme, the API-key proxy path and a real AI assessment (which needs `ANTHROPIC_API_KEY`) were not exercised in a browser. The frontend uses very recent major versions (TypeScript 7, Vite 8, Vitest 5) resolved from npm at install time.
+- **Sample data is synthetic** (documentation-reserved IPs, `.test` domains). Nothing here is live threat intelligence.
+- Logging goes to stdout only; there is no rotation or aggregation.

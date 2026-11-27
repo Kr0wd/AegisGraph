@@ -1,0 +1,13 @@
+[
+  {"type": "ip", "value": "203.0.113.7"},
+  {"type": "ip", "value": "2001:DB8::1"},
+  {"type": "domain", "value": "Example-Malware.TEST."},
+  {"type": "hash", "value": "d41d8cd98f00b204e9800998ecf8427e"},
+  {"type": "cve", "value": "cve-2021-44228"},
+  {"type": "actor", "value": "Sample Actor", "aliases": ["SA-1", " SA-1 ", "Sample Group"]},
+  {"type": "ip", "value": "999.1.1.1"},
+  {"type": "domain", "value": "not a domain"},
+  {"type": "hash", "value": "xyz"},
+  {"type": "cve", "value": "CVE-21-1"},
+  {"type": "unknown", "value": "x"}
+]

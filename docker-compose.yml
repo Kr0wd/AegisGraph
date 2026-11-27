@@ -1,0 +1,33 @@
+# Run the whole app:  cp .env.example .env  (set AEGIS_API_KEY)  then  docker compose up --build
+name: aegisgraph
+
+services:
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      AEGIS_ENV: ${AEGIS_ENV:-prod}
+      AEGIS_API_KEYS: ${AEGIS_API_KEY:?Set AEGIS_API_KEY in .env (see .env.example)}
+      AEGIS_DATABASE_PATH: /data/aegis.db
+      AEGIS_LOG_LEVEL: ${AEGIS_LOG_LEVEL:-INFO}
+      AEGIS_ANTHROPIC_MODEL: ${AEGIS_ANTHROPIC_MODEL:-claude-opus-5-5}
+      AEGIS_RATE_LIMIT_PER_MINUTE: ${AEGIS_RATE_LIMIT_PER_MINUTE:-120}
+      AEGIS_AI_RATE_LIMIT_PER_MINUTE: ${AEGIS_AI_RATE_LIMIT_PER_MINUTE:-10}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - aegis-data:/data
+    # No published port: only the frontend container can reach the backend.
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      AEGIS_API_KEY: ${AEGIS_API_KEY:?Set AEGIS_API_KEY in .env (see .env.example)}
+    ports:
+      - "${AEGIS_BIND:-127.0.0.1}:${AEGIS_PORT:-8080}:80"
+
+volumes:
+  aegis-data:

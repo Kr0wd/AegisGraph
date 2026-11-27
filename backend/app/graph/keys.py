@@ -1,0 +1,1 @@
+NodeKey = tuple[str, str]  # (indicator type, normalized value)

@@ -1,0 +1,100 @@
+import logging
+import threading
+from contextlib import asynccontextmanager
+import time
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api import health, routes
+from app.config import Settings, settings
+from app.graph.persistence import SqliteGraphDB
+from app.graph.store import GraphStore
+from app.logging_config import configure_logging
+from app.security import Protection
+
+log = logging.getLogger("aegis")
+
+
+def _headers(request: Request) -> dict[str, str]:
+    return {"X-Request-ID": getattr(request.state, "request_id", "-")}
+
+
+def create_app(cfg: Settings = settings) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        app.state.graph.close()
+
+    # No debug mode: tracebacks are logged server-side and never returned to clients.
+    app = FastAPI(title=cfg.app_name, lifespan=lifespan)
+    app.state.graph_lock = threading.Lock()
+    # Shared by all routes via app.api.deps.get_graph; durable only when a database path is configured.
+    app.state.graph = GraphStore(SqliteGraphDB(cfg.database_path) if cfg.database_path else None)
+    protection = Protection(cfg)
+    if not protection.keys:
+        log.warning("API authentication is disabled (AEGIS_API_KEYS is empty); do not expose this service")
+    if not cfg.database_path:
+        log.warning("persistence is disabled (AEGIS_DATABASE_PATH is empty); the graph is lost on restart")
+
+    @app.middleware("http")
+    async def request_middleware(request: Request, call_next):
+        request.state.request_id = uuid.uuid4().hex[:12]  # always server-generated (client input never reaches logs)
+        start = time.perf_counter()
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > cfg.max_body_bytes:
+            response = JSONResponse(status_code=413, content={"detail": "Request body too large"})
+        elif (denied := protection.check(request)) is not None:
+            response = denied
+        else:
+            response = await call_next(request)
+        response.headers.update(_headers(request))
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path.startswith("/api"):
+            response.headers["Cache-Control"] = "no-store"
+        log.info(
+            "request",
+            extra={"fields": {
+                "request_id": request.state.request_id, "method": request.method, "path": request.url.path,
+                "status": response.status_code, "duration_ms": round((time.perf_counter() - start) * 1000, 1),
+            }},
+        )
+        return response
+
+    # Added last so CORS is the outermost layer (preflight and error responses carry CORS headers too).
+    if cfg.cors_origin_list:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cfg.cors_origin_list,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type"],
+            allow_credentials=False,
+        )
+
+    app.include_router(health.router, prefix="/api")
+    app.include_router(routes.router, prefix="/api")
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # Report where and why, but never echo the submitted input back.
+        detail = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail}, headers=_headers(request))
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception) -> JSONResponse:
+        log.error(
+            "unhandled error",
+            exc_info=exc,
+            extra={"fields": {"request_id": getattr(request.state, "request_id", "-"), "path": request.url.path}},
+        )
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"}, headers=_headers(request))
+
+    return app
+
+
+configure_logging(settings.log_level)
+app = create_app()

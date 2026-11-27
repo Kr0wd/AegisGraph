@@ -1,0 +1,53 @@
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+MIN_KEY_LENGTH = 16
+
+
+class Settings(BaseSettings):
+    """Environment-driven settings (prefix AEGIS_, optional .env). The Anthropic SDK reads its own
+    credentials (ANTHROPIC_API_KEY, ...) straight from the environment; API keys here are SecretStr so they
+    never appear in repr() or logs."""
+
+    model_config = SettingsConfigDict(env_prefix="AEGIS_", env_file=".env", extra="ignore")
+
+    app_name: str = "AegisGraph"
+    env: str = "dev"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    anthropic_model: str = "claude-opus-5-5"
+    anthropic_max_tokens: int = 16000
+    cors_origins: str = ""  # comma-separated explicit origins; empty = CORS disabled (same-origin / dev proxy)
+    max_body_bytes: int = 1_000_000  # enforced from the Content-Length header
+    database_path: str = "aegis.db"  # SQLite file for the graph; empty string = in-memory only (nothing persisted)
+    api_keys: SecretStr = SecretStr("")  # comma-separated bearer keys; empty = authentication disabled
+    rate_limit_per_minute: int = Field(default=120, ge=0)  # all /api requests, per client IP (0 = off)
+    ai_rate_limit_per_minute: int = Field(default=10, ge=0)  # POST /api/investigate, per API key (or IP) (0 = off)
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _origins(cls, v: str) -> str:
+        for o in (x.strip() for x in v.split(",") if x.strip()):
+            if not o.startswith(("http://", "https://")) or o.endswith("/") or "*" in o:
+                raise ValueError(f"invalid CORS origin {o!r}: use explicit origins like https://app.example.com")
+        return v
+
+    @model_validator(mode="after")
+    def _keys(self) -> "Settings":
+        if any(len(k) < MIN_KEY_LENGTH for k in self.api_key_list):
+            raise ValueError(f"every entry in AEGIS_API_KEYS must be at least {MIN_KEY_LENGTH} characters")
+        if self.env == "prod" and not self.api_key_list:
+            raise ValueError("AEGIS_API_KEYS must be set when AEGIS_ENV=prod")
+        return self
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def api_key_list(self) -> list[str]:
+        return [k.strip() for k in self.api_keys.get_secret_value().split(",") if k.strip()]
+
+
+settings = Settings()
