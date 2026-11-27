@@ -11,3 +11,7 @@ __pycache__/
 .ruff_cache/
 node_modules/
 dist/
+*.pem
+*.key
+*.p12
+id_rsa*
