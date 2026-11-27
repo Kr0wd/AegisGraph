@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     credentials (ANTHROPIC_API_KEY, ...) straight from the environment; API keys here are SecretStr so they
     never appear in repr() or logs."""
 
-    model_config = SettingsConfigDict(env_prefix="AEGIS_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="AEGIS_", env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     app_name: str = "AegisGraph"
     env: str = "dev"
@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     api_keys: SecretStr = SecretStr("")  # comma-separated bearer keys; empty = authentication disabled
     rate_limit_per_minute: int = Field(default=120, ge=0)  # all /api requests, per client IP (0 = off)
     ai_rate_limit_per_minute: int = Field(default=10, ge=0)  # POST /api/investigate, per API key (or IP) (0 = off)
+    postgres_url: SecretStr = SecretStr("")  # postgresql://user:pass@host:5432/db ; empty = PostgreSQL not used
+    postgres_pool_max: int = Field(default=5, ge=1, le=50)
+    postgres_timeout_s: float = Field(default=5.0, gt=0)  # max wait for a pooled connection
 
     @field_validator("cors_origins")
     @classmethod
@@ -31,6 +34,14 @@ class Settings(BaseSettings):
         for o in (x.strip() for x in v.split(",") if x.strip()):
             if not o.startswith(("http://", "https://")) or o.endswith("/") or "*" in o:
                 raise ValueError(f"invalid CORS origin {o!r}: use explicit origins like https://app.example.com")
+        return v
+
+    @field_validator("postgres_url")
+    @classmethod
+    def _pg(cls, v: SecretStr) -> SecretStr:
+        # Never echo the value: it carries the password.
+        if v.get_secret_value() and not v.get_secret_value().startswith(("postgresql://", "postgres://")):
+            raise ValueError("AEGIS_POSTGRES_URL must start with postgresql://")
         return v
 
     @model_validator(mode="after")

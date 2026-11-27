@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from app.api import health, routes
 from app.config import Settings, settings
+from app.db.pool import make_pool
 from app.graph.persistence import SqliteGraphDB
 from app.graph.store import GraphStore
 from app.logging_config import configure_logging
@@ -26,7 +27,11 @@ def _headers(request: Request) -> dict[str, str]:
 def create_app(cfg: Settings = settings) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        if app.state.pg:
+            app.state.pg.open(wait=False)
         yield
+        if app.state.pg:
+            app.state.pg.close(timeout=2)
         app.state.graph.close()
 
     # No debug mode: tracebacks are logged server-side and never returned to clients.
@@ -34,6 +39,7 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     app.state.graph_lock = threading.Lock()
     # Shared by all routes via app.api.deps.get_graph; durable only when a database path is configured.
     app.state.graph = GraphStore(SqliteGraphDB(cfg.database_path) if cfg.database_path else None)
+    app.state.pg = make_pool(cfg)  # None unless AEGIS_POSTGRES_URL is set
     protection = Protection(cfg)
     if not protection.keys:
         log.warning("API authentication is disabled (AEGIS_API_KEYS is empty); do not expose this service")
