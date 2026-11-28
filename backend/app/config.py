@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     postgres_url: SecretStr = SecretStr("")  # postgresql://user:pass@host:5432/db ; empty = PostgreSQL not used
     postgres_pool_max: int = Field(default=5, ge=1, le=50)
     postgres_timeout_s: float = Field(default=5.0, gt=0)  # max wait for a pooled connection
+    urlhaus_key: SecretStr = SecretStr("")  # abuse.ch Auth-Key; empty = URLhaus answers "unavailable", never "safe"
+    abuseipdb_key: SecretStr = SecretStr("")  # AbuseIPDB API key; same
 
     @field_validator("cors_origins")
     @classmethod
@@ -34,6 +36,14 @@ class Settings(BaseSettings):
         for o in (x.strip() for x in v.split(",") if x.strip()):
             if not o.startswith(("http://", "https://")) or o.endswith("/") or "*" in o:
                 raise ValueError(f"invalid CORS origin {o!r}: use explicit origins like https://app.example.com")
+        return v
+
+    @field_validator("urlhaus_key", "abuseipdb_key")
+    @classmethod
+    def _intel_key(cls, v: SecretStr) -> SecretStr:
+        # Keys go into a request header: refuse whitespace/control characters (header injection). Never echo it.
+        if not v.get_secret_value().isascii() or not v.get_secret_value().isprintable() or " " in v.get_secret_value():
+            raise ValueError("threat-intel API keys must be printable ASCII without spaces")
         return v
 
     @field_validator("postgres_url")

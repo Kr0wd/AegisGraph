@@ -149,9 +149,29 @@ Backend settings come from environment variables or `backend/.env` (never commit
 | `AEGIS_ANTHROPIC_MAX_TOKENS` | `16000` | Max tokens per model turn |
 | `AEGIS_CORS_ORIGINS` | *(empty)* | Comma-separated explicit origins (`https://app.example.com`). Empty = CORS off. `*` is rejected |
 | `AEGIS_MAX_BODY_BYTES` | `1000000` | Max request size, checked from `Content-Length` |
+| `AEGIS_URLHAUS_KEY` | *(empty)* | abuse.ch Auth-Key for URLhaus lookups (free, https://auth.abuse.ch/). Empty = URLhaus reports `unavailable` |
+| `AEGIS_ABUSEIPDB_KEY` | *(empty)* | AbuseIPDB API key for IP lookups (free tier). Empty = AbuseIPDB reports `unavailable` |
 | `ANTHROPIC_API_KEY` | - | Read directly by the Anthropic SDK; never logged or returned by the API |
 
 Invalid values (a malformed CORS origin, a short API key) stop the app at startup. API keys are held as secrets and never appear in logs or settings dumps.
+
+### External data sharing (threat-intelligence providers)
+
+`backend/app/intel/` can ask two third-party services about an indicator. It is a library only: no API endpoint or UI calls it yet. Each provider is off until you set its key, and a provider without a key answers `unavailable`.
+
+| Provider | Receives | Does not receive | Notes |
+|---|---|---|---|
+| **abuse.ch URLhaus** (`urlhaus-api.abuse.ch`) | the normalized public URL (path and query included, credentials and fragment removed), or the public domain / IPv4 address | emails, IPv6 addresses, private/internal hosts | Malware-distribution listings only. Free; Auth-Key required |
+| **AbuseIPDB** (`api.abuseipdb.com`) | the public IP address | everything else (URLs, domains, emails, private IPs) | Free tier: 1,000 checks a day |
+
+What this means for you:
+
+- Whatever is sent leaves your network and is subject to those services' own terms and privacy practices. A URL's path or query can itself contain private data: do not enable a provider if that matters.
+- Only public URLs, domains and IP addresses are ever sent; the check happens before any network code. Raw submissions are never forwarded, only the normalized indicator.
+- The keys are read from the environment, held as secrets, sent only in a request header, and never logged or returned.
+- `not_listed` means "that provider has no record", **not** "safe". A timeout, error, rate limit, missing key or unexpected response is `unavailable`, never a verdict.
+- Results are cached in memory for an hour (not persisted) and each provider is limited to 30 requests a minute from this process; the provider's own daily quota still applies and returns `unavailable` when exhausted.
+- All outbound traffic goes through one guarded client: fixed provider hostnames only, https with certificate checks, every resolved address must be public and the connection is pinned to the validated address (DNS rebinding), no redirects, one 5 s deadline covering DNS, connect, TLS and the whole response, and a 256 KB cap on everything read (headers included).
 
 ## API
 
@@ -196,8 +216,9 @@ All LLM tests use mocked clients: no API key or network is needed. Tests for the
 - **Docker deployment trade-offs.** No TLS (terminate it in front); the backend sees only the nginx container's address, so the per-IP rate limit is one shared budget for all UI users; and it must stay a single backend container.
 - **Live AI integration is unverified.** The Claude adapter has only been exercised with mocks and a fake SDK client; no real API call was ever made. The request shape (including the `server-side-fallback-2026-07-01` beta and `fallbacks="default"`), the prompts and the JSON-reply contract may need adjustment against the live API. If your account or platform rejects the fallback options, remove them in `backend/app/agents/claude.py`.
 - **Persistence is a single-process SQLite file.** The whole graph is also held in memory, so its size is bounded by RAM. Run exactly one backend process: extra workers or instances would each load their own copy and not see each other's writes. There is no encryption at rest, backup, migration tooling (only a schema-version check), or delete/update/retention API: the graph is append-only, and clearing it means deleting the database file. Rows that fail validation on startup are skipped with a logged warning rather than stopping the app.
-- **Graph and investigations are stored separately.** The graph (nodes and edges) is SQLite plus memory as before. Investigation reports are stored in PostgreSQL per user when a user token is used. There is no delete or export endpoint for them yet; the repository can delete, and a deleted user's investigations are removed with the user. Reports created before this feature (and any made with the shared key) are not stored. The UI no longer keeps history in the browser.
+- **Graph and investigations are stored separately.** The graph (nodes and edges) is SQLite plus memory as before. Investigation reports are stored in PostgreSQL per user when a user token is used. There is no delete or export endpoint for them yet; the repository can delete, and users are disabled, not deleted: the database refuses to delete a user who still owns tokens or investigations. Reports created before this feature (and any made with the shared key) are not stored. The UI no longer keeps history in the browser.
 - **Authentication:** per-user tokens (no expiry or rotation policy, no roles, no per-user quotas beyond the rate limit, no SSO) and optional static shared keys. Tokens are created from the command line only; there is no self-service. `/api/health`, `/docs` and `/openapi.json` are public. A browser cannot hold a token more securely than its own storage; the UI keeps it in `sessionStorage`.
+- **Threat-intel providers are untested against the live services.** The request and response shapes follow the providers' published documentation (read on 2026-11-28), and every automated test uses labelled synthetic fixtures and mocked sockets: no live request has ever been made. The URLhaus host-lookup example in its own documentation spells the status field `query_staus`; this code requires `query_status` and reports `unavailable` otherwise, so a mismatch fails closed rather than guessing. DNS lookups are abandoned at the deadline, but a hung system resolver keeps its (daemon) thread until the OS gives up; at most 8 can be stuck at once, after which lookups fail immediately (see `app/intel/fetch.py`). The cache and 30/min limit are per process, and AbuseIPDB's score is turned into "listed" by a threshold of "above 0" (`LISTED_ABOVE`), with the raw numbers always included.
 - **Rate limits are in-memory and per process** (reset on restart). Clients are identified by the direct connection IP: behind a reverse proxy every user shares the proxy's address unless you configure proxy headers yourself. Limits count requests, not cost: one `/api/investigate` request can name up to 20 indicators, each of which may run several model calls.
 - **Requests are serialized.** One lock guards the graph, held for the whole request, including model calls, so concurrent investigations queue.
 - **Body-size limit uses `Content-Length` only.** Chunked requests without that header are not capped by the app; enforce a limit at your proxy.
