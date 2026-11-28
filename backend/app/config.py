@@ -48,8 +48,8 @@ class Settings(BaseSettings):
     def _keys(self) -> "Settings":
         if any(len(k) < MIN_KEY_LENGTH for k in self.api_key_list):
             raise ValueError(f"every entry in AEGIS_API_KEYS must be at least {MIN_KEY_LENGTH} characters")
-        if self.env == "prod" and not self.api_key_list:
-            raise ValueError("AEGIS_API_KEYS must be set when AEGIS_ENV=prod")
+        if self.env == "prod" and not self.api_key_list and not self.postgres_url.get_secret_value():
+            raise ValueError("AEGIS_API_KEYS must be set when AEGIS_ENV=prod (or AEGIS_POSTGRES_URL for user tokens)")
         return self
 
     @property

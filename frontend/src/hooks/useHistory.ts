@@ -1,18 +1,23 @@
-import { useCallback, useState } from "react";
-import { type HistoryEntry, loadHistory, saveHistory, withEntry } from "../lib/history";
+import { useCallback, useEffect, useState } from "react";
+import { api, errorMessage } from "../api/client";
+import { type HistoryEntry, fromSummary } from "../lib/history";
 
+export type HistoryState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; entries: HistoryEntry[] };
+
+/** The signed-in user's investigation history, read from the API (never from browser storage). */
 export function useHistory() {
-  const [entries, setEntries] = useState<HistoryEntry[]>(() => loadHistory());
-  const add = useCallback((entry: HistoryEntry) => {
-    setEntries((prev) => {
-      const next = withEntry(prev, entry);
-      saveHistory(next);
-      return next;
-    });
+  const [state, setState] = useState<HistoryState>({ status: "loading" });
+  const refresh = useCallback(async () => {
+    try {
+      const rows = await api.investigations();
+      setState({ status: "ready", entries: rows.map(fromSummary) });
+    } catch (e) {
+      setState({ status: "error", message: errorMessage(e) });
+    }
   }, []);
-  const clear = useCallback(() => {
-    saveHistory([]);
-    setEntries([]);
-  }, []);
-  return { entries, add, clear };
+  useEffect(() => { void refresh(); }, [refresh]);
+  return { state, entries: state.status === "ready" ? state.entries : [], refresh };
 }

@@ -1,6 +1,7 @@
-import { useCallback, useState } from "react";
-import { api, errorMessage } from "./api/client";
+import { useCallback, useEffect, useState } from "react";
+import { api, clearToken, errorMessage, getToken, setToken, setUnauthorizedHandler } from "./api/client";
 import type { Workflow } from "./api/types";
+import { TokenForm } from "./components/TokenForm";
 import { useGraph } from "./hooks/useGraph";
 import { useHistory } from "./hooks/useHistory";
 import { useInvestigation } from "./hooks/useInvestigation";
@@ -17,9 +18,30 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("Dashboard");
   const [focusId, setFocusId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState(() => getToken() !== null);
+  const [auth, setAuth] = useState<{ needsToken: boolean; rejected: boolean }>({ needsToken: false, rejected: false });
   const graph = useGraph();
   const history = useHistory();
-  const investigation = useInvestigation(history.add);
+  const investigation = useInvestigation(history.refresh);
+
+  useEffect(() => {
+    // Any 401 means "no token or a bad one": ask for a token. `rejected` is true when one had been sent.
+    setUnauthorizedHandler(() => setAuth({ needsToken: true, rejected: getToken() !== null }));
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  function signIn(token: string) {
+    setToken(token);
+    setSignedIn(true);
+    setAuth({ needsToken: false, rejected: false });
+    void graph.refresh();
+    void history.refresh();
+  }
+  function signOut() {
+    clearToken();
+    setSignedIn(false);
+    setAuth({ needsToken: true, rejected: false });
+  }
 
   const investigate = useCallback(
     (id: string, workflow: Workflow = "report") => {
@@ -42,6 +64,14 @@ export default function App() {
     }
   }
 
+  if (auth.needsToken) {
+    return (
+      <div className="app">
+        <main><TokenForm rejected={auth.rejected} onSubmit={signIn} /></main>
+      </div>
+    );
+  }
+
   return (
     <div className="app">
       <header className="topbar">
@@ -53,6 +83,7 @@ export default function App() {
             </button>
           ))}
         </nav>
+        {signedIn && <button type="button" className="link" onClick={signOut}>Sign out</button>}
       </header>
       <main>
         {notice && <p className="banner" role="alert">{notice}</p>}
@@ -61,7 +92,7 @@ export default function App() {
             graph={graph.state}
             history={history.entries}
             onRefreshGraph={graph.refresh}
-            onOpenEntry={(e) => { investigation.open(e); setTab("Investigate"); }}
+            onOpenEntry={(e) => { void investigation.open(e); setTab("Investigate"); }}
           />
         )}
         {tab === "Investigate" && (
@@ -79,9 +110,9 @@ export default function App() {
         {tab === "History" && (
           <History
             graph={graph.state}
-            history={history.entries}
-            onOpenEntry={(e) => { investigation.open(e); setTab("Investigate"); }}
-            onClear={history.clear}
+            history={history.state}
+            onOpenEntry={(e) => { void investigation.open(e); setTab("Investigate"); }}
+            onRetryHistory={history.refresh}
             onInvestigate={investigate}
             onViewGraph={viewGraph}
           />

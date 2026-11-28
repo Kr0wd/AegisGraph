@@ -12,7 +12,7 @@ export function HistoryTable({ entries, onOpen }: { entries: HistoryEntry[]; onO
               <td>{new Date(e.at).toLocaleString()}</td>
               <td className="mono">{e.target}</td>
               <td>{e.workflow}</td>
-              <td><SeverityBadge severity={e.report.assessment?.severity} /></td>
+              <td><SeverityBadge severity={e.severity ?? undefined} /></td>
               <td className="actions"><button type="button" className="link" onClick={() => onOpen(e)}>Open</button></td>
             </tr>
           ))}

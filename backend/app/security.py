@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import math
 import threading
 import time
@@ -10,6 +11,9 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from app.config import Settings
+from app.db.users import AuthUser
+
+log = logging.getLogger("aegis")
 
 HEALTH_PATH = "/api/health"
 AI_PATH = "/api/investigate"
@@ -58,10 +62,15 @@ def _deny(status: int, detail: str, headers: dict[str, str]) -> JSONResponse:
 
 
 class Protection:
-    """API-key authentication plus rate limiting for everything under /api except the health check."""
+    """Authentication plus rate limiting for everything under /api except the health check.
 
-    def __init__(self, cfg: Settings) -> None:
+    A bearer token is accepted if it matches a static key (AEGIS_API_KEYS: no identity, the legacy shared-key
+    mode) or, when `authenticate` is given, belongs to a live per-user token (sets request.state.user).
+    Configuring either turns authentication on."""
+
+    def __init__(self, cfg: Settings, authenticate: Callable[[str], AuthUser | None] | None = None) -> None:
         self.keys = cfg.api_key_list
+        self.authenticate = authenticate
         self.general = RateLimiter(cfg.rate_limit_per_minute)
         self.ai = RateLimiter(cfg.ai_rate_limit_per_minute)
 
@@ -77,11 +86,22 @@ class Protection:
         if wait := self.general.check(client):
             return self._too_many(wait)
 
-        if self.keys:
+        request.state.user = None
+        if self.keys or self.authenticate:
             token = _bearer_token(request)
-            if token is None or not _key_matches(token, self.keys):
+            user: AuthUser | None = None
+            ok = token is not None and bool(self.keys) and _key_matches(token, self.keys)
+            if token is not None and not ok and self.authenticate:
+                try:
+                    user = self.authenticate(token)
+                except Exception as e:  # noqa: BLE001 - a database outage is not a bad credential
+                    log.warning("token lookup failed: %s", type(e).__name__)
+                    return _deny(503, "Authentication service unavailable", {})
+                ok = user is not None
+            if not ok or token is None:
                 return _deny(401, "Invalid or missing API key", {"WWW-Authenticate": "Bearer"})
-            client = "key:" + hashlib.sha256(token.encode()).hexdigest()[:16]  # never keep the raw key
+            request.state.user = user
+            client = f"user:{user.id}" if user else "key:" + hashlib.sha256(token.encode()).hexdigest()[:16]
 
         if request.method == "POST" and path == AI_PATH and (wait := self.ai.check(client)):
             return self._too_many(wait)

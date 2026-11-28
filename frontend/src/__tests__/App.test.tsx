@@ -31,7 +31,7 @@ function mockApi(routes: Routes) {
   return fn;
 }
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("App", () => {
@@ -55,7 +55,8 @@ describe("App", () => {
     const fetchMock = mockApi({
       "/api/graph": () => json(EMPTY),
       "/api/health": () => json({ status: "ok", app: "AegisGraph", env: "dev" }),
-      "/api/investigate": () => json({ workflow: "report", reports: [REPORT] }),
+      "/api/investigations": () => json([]),
+      "/api/investigate": () => json({ workflow: "report", reports: [REPORT], saved_ids: ["id-1"] }),
     });
     const user = userEvent.setup();
     render(<App />);
@@ -72,7 +73,9 @@ describe("App", () => {
     expect(screen.getByText("Looks malicious.")).toBeInTheDocument();
     expect(screen.getByText("cited by AI")).toBeInTheDocument();
     expect(screen.getByText("1 tool call(s) failed")).toBeInTheDocument();
-    expect(JSON.parse(localStorage.getItem("aegis.history.v1")!)).toHaveLength(1);
+    expect(localStorage.length).toBe(0); // history is server-side now, never browser storage
+    // the history list was reloaded from the API after the investigation was saved
+    await waitFor(() => expect(fetchMock.mock.calls.filter((c) => c[0] === "/api/investigations").length).toBeGreaterThan(1));
   });
 
   it("validates input locally and shows API errors", async () => {
@@ -111,5 +114,92 @@ describe("App", () => {
     expect(await screen.findByText("Not in the graph")).toBeInTheDocument();
     expect(screen.getByText("Not assessed")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add to graph and investigate" })).toBeInTheDocument();
+  });
+
+  const SUMMARY = { id: "11111111-1111-4111-8111-111111111111", at: "2026-01-02T03:04:05Z", workflow: "report", kind: "domain", target: "evil.test", severity: "high" };
+  const HEALTH = { status: "ok", app: "AegisGraph", env: "dev" };
+
+  it("lists saved history from the API and opens a stored report", async () => {
+    const fetchMock = mockApi({
+      "/api/graph": () => json(EMPTY),
+      "/api/health": () => json(HEALTH),
+      "/api/investigations": () => json([SUMMARY]),
+      [`/api/investigations/${SUMMARY.id}`]: () => json({ ...SUMMARY, status: "completed", report: REPORT }),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "History" }));
+    expect(await screen.findByText("domain:evil.test")).toBeInTheDocument();
+    expect(screen.getByText("saved to your account", { exact: false })).toBeInTheDocument();
+    expect(screen.queryByText(/Clear history/)).not.toBeInTheDocument(); // no browser-side history to clear
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    expect(await screen.findByText("Looks malicious.")).toBeInTheDocument(); // report fetched by id
+    expect(fetchMock).toHaveBeenCalledWith(`/api/investigations/${SUMMARY.id}`, expect.anything());
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("shows a history error with retry instead of an empty list", async () => {
+    let calls = 0;
+    mockApi({
+      "/api/graph": () => json(EMPTY),
+      "/api/health": () => json(HEALTH),
+      "/api/investigations": () => (++calls === 1 ? json({ detail: "Database unavailable" }, 503) : json([SUMMARY])),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(within(screen.getByRole("navigation")).getByRole("button", { name: "History" }));
+    expect(await screen.findByText("Could not load history")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("domain:evil.test")).toBeInTheDocument();
+  });
+
+  describe("per-user token", () => {
+    const authed = (init?: RequestInit) => (init?.headers as Record<string, string> | undefined)?.Authorization;
+
+    it("asks for a token on 401, sends it as a bearer token and keeps it out of localStorage", async () => {
+      const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+        if (authed(init) !== "Bearer aeg_my-token") return json({ detail: "Invalid or missing API key" }, 401);
+        if (url === "/api/investigations") return json([SUMMARY]);
+        if (url === "/api/graph") return json(EMPTY);
+        return json(HEALTH);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const user = userEvent.setup();
+      render(<App />);
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      expect(screen.queryByText("That token was not accepted.")).not.toBeInTheDocument(); // none was sent yet
+      await user.type(screen.getByLabelText("API token"), "aeg_my-token");
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+      await user.click(await within(await screen.findByRole("navigation")).findByRole("button", { name: "History" }));
+      expect(await screen.findByText("domain:evil.test")).toBeInTheDocument();
+      expect(sessionStorage.getItem("aegis.token")).toBe("aeg_my-token");
+      expect(localStorage.length).toBe(0);
+      expect(screen.queryByRole("heading", { name: "Sign in" })).not.toBeInTheDocument();
+    });
+
+    it("says so when a stored token is refused", async () => {
+      sessionStorage.setItem("aegis.token", "aeg_stale");
+      vi.stubGlobal("fetch", vi.fn(() => json({ detail: "Invalid or missing API key" }, 401)));
+      render(<App />);
+      expect(await screen.findByText("That token was not accepted.")).toBeInTheDocument();
+    });
+
+    it("signs out: forgets the token and asks for one again", async () => {
+      sessionStorage.setItem("aegis.token", "aeg_ok");
+      mockApi({ "/api/graph": () => json(EMPTY), "/api/health": () => json(HEALTH), "/api/investigations": () => json([]) });
+      const user = userEvent.setup();
+      render(<App />);
+      await user.click(await screen.findByRole("button", { name: "Sign out" }));
+      expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+      expect(sessionStorage.getItem("aegis.token")).toBeNull();
+    });
+
+    it("does not offer sign out when no personal token is in use", async () => {
+      mockApi({ "/api/graph": () => json(EMPTY), "/api/health": () => json(HEALTH), "/api/investigations": () => json([]) });
+      render(<App />);
+      expect(await screen.findByText("The graph is empty")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Sign out" })).not.toBeInTheDocument();
+    });
   });
 });

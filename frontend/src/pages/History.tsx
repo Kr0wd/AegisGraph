@@ -2,29 +2,40 @@ import { HistoryTable } from "../components/HistoryTable";
 import { IndicatorTable } from "../components/IndicatorTable";
 import { StateMessage } from "../components/StateMessage";
 import type { GraphState } from "../hooks/useGraph";
+import type { HistoryState } from "../hooks/useHistory";
 import type { HistoryEntry } from "../lib/history";
 
 interface Props {
   graph: GraphState;
-  history: HistoryEntry[];
+  history: HistoryState;
   onOpenEntry: (e: HistoryEntry) => void;
-  onClear: () => void;
+  onRetryHistory: () => void;
   onInvestigate: (id: string) => void;
   onViewGraph: (id: string) => void;
 }
 
-export function History({ graph, history, onOpenEntry, onClear, onInvestigate, onViewGraph }: Props) {
+export function History({ graph, history, onOpenEntry, onRetryHistory, onInvestigate, onViewGraph }: Props) {
   return (
     <div className="stack">
       <section className="card">
         <div className="section-head">
-          <h3>Investigation history <span className="muted">(stored in this browser)</span></h3>
-          {history.length > 0 && <button type="button" className="link" onClick={onClear}>Clear history</button>}
+          <h3>Investigation history <span className="muted">(saved to your account)</span></h3>
         </div>
-        {history.length === 0 ? (
+        {history.status === "loading" && <StateMessage kind="loading" title="Loading history…" />}
+        {history.status === "error" && (
+          <StateMessage
+            kind="error"
+            title="Could not load history"
+            action={<button type="button" className="link" onClick={onRetryHistory}>Retry</button>}
+          >
+            {history.message}
+          </StateMessage>
+        )}
+        {history.status === "ready" && history.entries.length === 0 && (
           <StateMessage kind="empty" title="No investigations yet">Completed investigations appear here.</StateMessage>
-        ) : (
-          <HistoryTable entries={history} onOpen={onOpenEntry} />
+        )}
+        {history.status === "ready" && history.entries.length > 0 && (
+          <HistoryTable entries={history.entries} onOpen={onOpenEntry} />
         )}
       </section>
       <section className="card">

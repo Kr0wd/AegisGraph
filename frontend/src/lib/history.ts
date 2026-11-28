@@ -1,37 +1,32 @@
-import type { InvestigationReport } from "../api/types";
+import type { InvestigationDetail, InvestigationReport, InvestigationSummary, Severity } from "../api/types";
 
+/** One row of investigation history. `report` is present once the full report has been fetched or just produced. */
 export interface HistoryEntry {
   id: string;
   at: string; // ISO timestamp
   workflow: string;
   target: string;
-  report: InvestigationReport;
+  severity: Severity | null;
+  report?: InvestigationReport;
 }
 
-export const HISTORY_KEY = "aegis.history.v1";
-export const HISTORY_LIMIT = 50;
+/** An entry whose full report is in hand. */
+export type ReportEntry = HistoryEntry & { report: InvestigationReport };
 
-export function loadHistory(storage: Pick<Storage, "getItem"> = localStorage): HistoryEntry[] {
-  try {
-    const parsed = JSON.parse(storage.getItem(HISTORY_KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
+export const fromSummary = (s: InvestigationSummary): HistoryEntry => ({
+  id: s.id, at: s.at, workflow: s.workflow ?? "report", target: `${s.kind}:${s.target}`, severity: s.severity,
+});
 
-export function saveHistory(entries: HistoryEntry[], storage: Pick<Storage, "setItem"> = localStorage): void {
-  try {
-    storage.setItem(HISTORY_KEY, JSON.stringify(entries));
-  } catch {
-    /* storage unavailable or full: history just won't persist */
-  }
-}
+export const fromDetail = (d: InvestigationDetail): HistoryEntry => ({
+  ...fromSummary(d), ...(d.report ? { report: d.report } : {}),
+});
 
-export function withEntry(entries: HistoryEntry[], entry: HistoryEntry): HistoryEntry[] {
-  return [entry, ...entries].slice(0, HISTORY_LIMIT);
-}
-
-export function newEntry(workflow: string, target: string, report: InvestigationReport): HistoryEntry {
-  return { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: new Date().toISOString(), workflow, target, report };
-}
+/** An entry for a report just returned by /investigate; `savedId` is the server id when it was stored. */
+export const fromReport = (workflow: string, report: InvestigationReport, savedId?: string): ReportEntry => ({
+  id: savedId ?? `unsaved-${Date.now()}`,
+  at: new Date().toISOString(),
+  workflow,
+  target: report.observed.indicator,
+  severity: report.assessment?.severity ?? null,
+  report,
+});

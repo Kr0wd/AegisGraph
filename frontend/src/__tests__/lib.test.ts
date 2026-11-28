@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HISTORY_KEY, HISTORY_LIMIT, loadHistory, newEntry, saveHistory, withEntry } from "../lib/history";
+import { fromDetail, fromReport, fromSummary } from "../lib/history";
 import { forceLayout } from "../lib/layout";
 import { parseTarget } from "../lib/target";
 import type { InvestigationReport } from "../api/types";
@@ -38,25 +38,22 @@ const report: InvestigationReport = {
   gaps: [],
 };
 
-describe("history", () => {
-  const mem = () => {
-    const m = new Map<string, string>();
-    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
-  };
-  it("round-trips and caps length", () => {
-    let entries = [] as ReturnType<typeof loadHistory>;
-    for (let i = 0; i < HISTORY_LIMIT + 5; i++) entries = withEntry(entries, newEntry("report", `ip:1.1.1.${i}`, report));
-    expect(entries).toHaveLength(HISTORY_LIMIT);
-    const s = mem();
-    saveHistory(entries, s);
-    expect(loadHistory(s)).toEqual(entries);
+describe("history mapping", () => {
+  const summary = { id: "i1", at: "2026-01-01T00:00:00Z", workflow: null, kind: "ip", target: "1.1.1.1", severity: "high" as const };
+  it("builds an entry from a server summary without a report", () => {
+    expect(fromSummary(summary)).toEqual({ id: "i1", at: summary.at, workflow: "report", target: "ip:1.1.1.1", severity: "high" });
   });
-  it("survives corrupt or unavailable storage", () => {
-    expect(loadHistory({ getItem: () => "{not json" })).toEqual([]);
-    expect(loadHistory({ getItem: () => '{"a":1}' })).toEqual([]);
-    expect(loadHistory({ getItem: () => { throw new Error("blocked"); } })).toEqual([]);
-    expect(() => saveHistory([], { setItem: () => { throw new Error("full"); } })).not.toThrow();
-    expect(HISTORY_KEY).toContain("history");
+  it("adds the report only when the detail has one", () => {
+    expect(fromDetail({ ...summary, status: "completed", report })).toMatchObject({ id: "i1", report });
+    expect("report" in fromDetail({ ...summary, status: "pending", report: null })).toBe(false);
+  });
+  it("marks a just-produced report with its server id, or a local one when it was not saved", () => {
+    expect(fromReport("report", report, "srv-1")).toMatchObject({ id: "srv-1", target: "ip:1.1.1.1", severity: null, report });
+    expect(fromReport("report", report).id).toMatch(/^unsaved-/);
+  });
+  it("never touches browser storage", () => {
+    fromReport("report", report, "x");
+    expect(localStorage.length).toBe(0);
   });
 });
 

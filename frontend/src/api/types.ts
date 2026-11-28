@@ -31,7 +31,17 @@ export interface InvestigationReport {
 }
 
 export type Workflow = "report" | "triage" | "correlate";
-export interface InvestigateResponse { workflow: string; reports: InvestigationReport[] }
+export interface InvestigateResponse { workflow: string; reports: InvestigationReport[]; saved_ids?: string[] }
+
+export interface InvestigationSummary {
+  id: string;
+  at: string; // ISO timestamp
+  workflow: string | null;
+  kind: string;
+  target: string;
+  severity: Severity | null;
+}
+export interface InvestigationDetail extends InvestigationSummary { status: string; report: InvestigationReport | null }
 
 export interface GraphNode { id: string; type: string; value: string }
 export interface GraphEdge { source: string; relation: string; target: string }

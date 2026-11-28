@@ -30,8 +30,9 @@ def test_liveness_ignores_database():
 
 
 def test_unreachable_database_is_503_without_leaking_credentials():
-    with make(postgres_url=f"postgresql://u:{SECRET}@127.0.0.1:1/db", postgres_timeout_s=1) as c:
-        r = c.get("/api/health/ready")
+    # Postgres configured => auth is on; a static key authenticates without touching the (down) database.
+    with make(postgres_url=f"postgresql://u:{SECRET}@127.0.0.1:1/db", postgres_timeout_s=1, api_keys="k" * 16) as c:
+        r = c.get("/api/health/ready", headers={"Authorization": "Bearer " + "k" * 16})
     assert r.status_code == 503
     assert r.json() == {"status": "unavailable", "postgres": "unavailable"}
     assert SECRET not in r.text
@@ -75,5 +76,5 @@ def test_url_not_in_settings_repr():
 
 @pytest.mark.skipif(not TEST_URL, reason="set AEGIS_TEST_POSTGRES_URL to a disposable PostgreSQL database")
 def test_real_postgres_ready():
-    with make(postgres_url=TEST_URL) as c:
-        assert c.get("/api/health/ready").json() == {"status": "ok", "postgres": "ok"}
+    with make(postgres_url=TEST_URL, api_keys="k" * 16) as c:
+        assert c.get("/api/health/ready", headers={"Authorization": "Bearer " + "k" * 16}).json() == {"status": "ok", "postgres": "ok"}

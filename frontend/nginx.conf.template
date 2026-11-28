@@ -1,3 +1,11 @@
+# A personal API token sent by the browser is passed to the backend unchanged. Only when the browser sends no
+# Authorization header does nginx add the optional shared key (AEGIS_PROXY_AUTH = "Bearer <AEGIS_API_KEY>", empty
+# when no shared key is configured; an empty value means no header is sent).
+map $http_authorization $aegis_authorization {
+    ""      "${AEGIS_PROXY_AUTH}";
+    default $http_authorization;
+}
+
 server {
     listen 80;
     server_name _;
@@ -11,14 +19,14 @@ server {
     add_header Referrer-Policy "no-referrer" always;
     add_header Content-Security-Policy "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" always;
 
-    # The browser only ever talks to this server. nginx forwards /api to the backend and adds the API key
-    # itself, replacing any Authorization header the client sent. Anyone who can reach this port therefore
-    # has API access: do not expose it beyond the people you trust (see README).
+    # The browser only ever talks to this server. nginx forwards /api to the backend with the browser's own
+    # Authorization header (per-user token). If a shared AEGIS_API_KEY is configured it is added for browsers that
+    # send none, which gives anyone who can reach this port that key's access: leave it unset to require tokens.
     location /api/ {
         proxy_pass http://backend:8000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
-        proxy_set_header Authorization "Bearer ${AEGIS_API_KEY}";
+        proxy_set_header Authorization $aegis_authorization;
         proxy_connect_timeout 3s;  # fail fast (502) when the backend is down instead of hanging
         proxy_read_timeout 300s;   # AI investigations can take minutes
     }

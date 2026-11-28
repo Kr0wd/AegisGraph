@@ -1,17 +1,20 @@
 import logging
 import threading
-from contextlib import asynccontextmanager
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.api import health, routes
 from app.config import Settings, settings
 from app.db.pool import make_pool
+from app.db.users import authenticate as authenticate_token
+from app.db.users import well_formed
 from app.graph.persistence import SqliteGraphDB
 from app.graph.store import GraphStore
 from app.logging_config import configure_logging
@@ -22,6 +25,13 @@ log = logging.getLogger("aegis")
 
 def _headers(request: Request) -> dict[str, str]:
     return {"X-Request-ID": getattr(request.state, "request_id", "-")}
+
+
+def _lookup(pool, token: str):
+    if not well_formed(token):
+        return None  # do not spend a database connection on junk
+    with pool.connection(timeout=2) as conn:  # commits on exit, which records last_used_at
+        return authenticate_token(conn, token)
 
 
 def create_app(cfg: Settings = settings) -> FastAPI:
@@ -40,8 +50,9 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     # Shared by all routes via app.api.deps.get_graph; durable only when a database path is configured.
     app.state.graph = GraphStore(SqliteGraphDB(cfg.database_path) if cfg.database_path else None)
     app.state.pg = make_pool(cfg)  # None unless AEGIS_POSTGRES_URL is set
-    protection = Protection(cfg)
-    if not protection.keys:
+    pool = app.state.pg
+    protection = Protection(cfg, (lambda token: _lookup(pool, token)) if pool else None)
+    if not protection.keys and not pool:
         log.warning("API authentication is disabled (AEGIS_API_KEYS is empty); do not expose this service")
     if not cfg.database_path:
         log.warning("persistence is disabled (AEGIS_DATABASE_PATH is empty); the graph is lost on restart")
@@ -53,7 +64,7 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         length = request.headers.get("content-length", "")
         if length.isdigit() and int(length) > cfg.max_body_bytes:
             response = JSONResponse(status_code=413, content={"detail": "Request body too large"})
-        elif (denied := protection.check(request)) is not None:
+        elif (denied := await run_in_threadpool(protection.check, request)) is not None:
             response = denied
         else:
             response = await call_next(request)

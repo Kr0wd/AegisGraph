@@ -1,17 +1,24 @@
+import logging
+from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from app.agents import investigate
 from app.agents.llm import LLMClient
 from app.agents.reports import InvestigationReport
-from app.api.deps import get_graph, get_llm
+from app.api.deps import get_conn, get_graph, get_llm, require_user
+from app.db import repo, users
+from app.db.users import AuthUser
 from app.graph.store import GraphStore, NodeKey, key_of
 from app.ingest.parser import parse_feed
 from app.models import Indicator
 
 router = APIRouter()
+log = logging.getLogger("aegis")
 _indicator = TypeAdapter(Indicator)
 MAX_ID = 300
 
@@ -56,6 +63,7 @@ class InvestigateRequest(BaseModel):
 class InvestigateResponse(BaseModel):
     workflow: str
     reports: list[InvestigationReport]
+    saved_ids: list[UUID] = []  # same order as reports; empty when not saved (no user identity, or storage failed)
 
 
 @router.post("/ingest")
@@ -80,7 +88,7 @@ def ingest(req: IngestRequest, graph: GraphStore = Depends(get_graph)) -> dict:
 
 @router.post("/investigate", response_model=InvestigateResponse)
 def run_investigation(
-    req: InvestigateRequest, graph: GraphStore = Depends(get_graph), llm: LLMClient = Depends(get_llm)
+    req: InvestigateRequest, request: Request, graph: GraphStore = Depends(get_graph), llm: LLMClient = Depends(get_llm)
 ) -> InvestigateResponse:
     try:
         models = [parse_id(i) for i in req.indicators]
@@ -92,7 +100,86 @@ def run_investigation(
     else:
         run = investigate.correlate if req.workflow == "correlate" else investigate.report
         reports = [run(graph, key_of(m), llm, max_hops=req.max_hops) for m in models]
-    return InvestigateResponse(workflow=req.workflow, reports=reports)
+    return InvestigateResponse(workflow=req.workflow, reports=reports, saved_ids=_save(request, req.workflow, reports))
+
+
+def _save(request: Request, workflow: str, reports: list[InvestigationReport]) -> list[UUID]:
+    """Persist reports for the authenticated user, all or none. A storage failure must not lose the analysis the
+    caller already waited for, so it is logged (error class only) and the response simply has no saved ids."""
+    user: AuthUser | None = getattr(request.state, "user", None)
+    pool = request.app.state.pg
+    if user is None or pool is None:
+        return []
+    try:
+        with pool.connection(timeout=3) as conn:
+            return [
+                repo.save_report(conn, user.id, user.name, workflow, r.observed.indicator, r.model_dump(mode="json"))
+                for r in reports
+            ]
+    except (psycopg.Error, ValueError, OSError) as e:
+        log.warning("investigation not saved: %s", type(e).__name__)
+        return []
+
+
+class InvestigationSummary(BaseModel):
+    id: UUID
+    at: datetime
+    workflow: str | None
+    kind: str
+    target: str
+    severity: str | None
+
+
+class InvestigationDetail(InvestigationSummary):
+    status: str
+    report: dict | None
+
+
+@router.get("/investigations", response_model=list[InvestigationSummary])
+def list_investigations(
+    limit: int = Query(50, ge=1, le=100),
+    conn: psycopg.Connection = Depends(get_conn),  # first: no database -> 503 before any identity question
+    user: AuthUser = Depends(require_user),
+) -> list[dict]:
+    return repo.list_investigations(conn, user.id, limit)
+
+
+@router.get("/investigations/{investigation_id}", response_model=InvestigationDetail)
+def get_investigation(
+    investigation_id: UUID, conn: psycopg.Connection = Depends(get_conn), user: AuthUser = Depends(require_user)
+) -> dict:
+    row = repo.get_investigation(conn, investigation_id, user.id)
+    if row is None:  # someone else's investigation looks exactly like a missing one
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    row["at"] = row["created_at"]
+    row["severity"] = ((row["report"] or {}).get("assessment") or {}).get("severity")
+    return row
+
+
+class TokenInfo(BaseModel):
+    id: UUID
+    label: str
+    created_at: datetime
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+
+
+@router.get("/tokens", response_model=list[TokenInfo])
+def list_tokens(
+    conn: psycopg.Connection = Depends(get_conn), user: AuthUser = Depends(require_user)
+) -> list[dict]:
+    """The caller's own tokens (ids and state only; token values are never stored or returned)."""
+    return users.list_tokens(conn, user.id)
+
+
+@router.delete("/tokens/{token_id}", status_code=204)
+def revoke_token(
+    token_id: UUID, conn: psycopg.Connection = Depends(get_conn), user: AuthUser = Depends(require_user)
+) -> None:
+    """Revoke one of the caller's own tokens; the user's other tokens keep working."""
+    if not users.revoke_token(conn, token_id, user.id):  # someone else's token looks exactly like a missing one
+        raise HTTPException(status_code=404, detail="Token not found")
+    repo.append_audit(conn, user.name, "token.revoke", token_id)
 
 
 @router.get("/indicators/{indicator_id:path}")

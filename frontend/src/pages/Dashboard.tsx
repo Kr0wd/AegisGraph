@@ -26,7 +26,7 @@ export function Dashboard({ graph, history, onRefreshGraph, onOpenEntry }: Props
 
   const counts = (key: (e: HistoryEntry) => string) =>
     history.reduce<Record<string, number>>((acc, e) => ({ ...acc, [key(e)]: (acc[key(e)] ?? 0) + 1 }), {});
-  const bySeverity = counts((e) => e.report.assessment?.severity ?? "none");
+  const bySeverity = counts((e) => e.severity ?? "none");
 
   return (
     <div className="stack">
@@ -38,7 +38,7 @@ export function Dashboard({ graph, history, onRefreshGraph, onOpenEntry }: Props
         />
         <StatCard label="Indicators in graph" value={graph.status === "ready" ? graph.data.nodes.length : "–"} />
         <StatCard label="Relationships" value={graph.status === "ready" ? graph.data.edges.length : "–"} />
-        <StatCard label="Investigations run" value={history.length} hint="in this browser" />
+        <StatCard label="Investigations run" value={history.length} hint="saved to your account" />
       </div>
 
       {graph.status === "loading" && <StateMessage kind="loading" title="Loading graph…" />}
@@ -65,7 +65,7 @@ export function Dashboard({ graph, history, onRefreshGraph, onOpenEntry }: Props
       )}
 
       <section className="card">
-        <h3>Findings by risk level <span className="muted">(this browser)</span></h3>
+        <h3>Findings by risk level <span className="muted">(your saved investigations)</span></h3>
         {history.length === 0 ? (
           <p className="muted">No investigations yet. Run one from the Investigate tab.</p>
         ) : (

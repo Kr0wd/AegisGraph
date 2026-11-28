@@ -56,7 +56,7 @@ The graph starts empty: use **Load demo data** in the UI (synthetic samples) or 
 
 ### Protecting the API
 
-Authentication is **off** until you set `AEGIS_API_KEYS`, and the backend logs a warning at startup while it is off.
+Authentication is **off** until you set `AEGIS_API_KEYS` (a shared key) or `AEGIS_POSTGRES_URL` (per-user tokens, see below). The backend logs a warning at startup while it is off.
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(32))"   # generate a key
@@ -64,13 +64,39 @@ export AEGIS_API_KEYS=<key>                                    # backend
 export AEGIS_API_KEY=<key>                                     # frontend dev server only (no VITE_ prefix)
 ```
 
-Clients send `Authorization: Bearer <key>`. The Vite dev/preview proxy adds that header itself from `AEGIS_API_KEY` (shell or
-`frontend/.env.local`), so the key is never bundled into browser code. Do not put a key in browser-side code: serve the UI
-through a reverse proxy that injects it, or protect the UI with your own login. With `AEGIS_ENV=prod` the backend refuses to start without keys.
+Clients send `Authorization: Bearer <key or token>`. The Vite dev/preview proxy adds the shared key from `AEGIS_API_KEY` (shell or `frontend/.env.local`) only when the browser sent no token, so the key is never bundled into browser code. With `AEGIS_ENV=prod` the backend refuses to start with neither `AEGIS_API_KEYS` nor `AEGIS_POSTGRES_URL`.
+
+### User accounts and per-user tokens
+
+With `AEGIS_POSTGRES_URL` set, authentication is always on and every user has their own tokens. Only the SHA-256 of a
+token is stored, so a token cannot be recovered: it is shown once, when it is issued.
+
+```bash
+export AEGIS_POSTGRES_URL=postgresql://user:password@localhost:5432/aegis
+python -m app.db.migrate                       # create/upgrade the schema (safe to repeat)
+python -m app.db.users add alice --label laptop   # prints alice's token once; run again for a second token
+python -m app.db.users list
+python -m app.db.users disable alice           # all of alice's tokens stop working immediately
+python -m app.db.users tokens alice            # token ids, labels, state (never the token values)
+python -m app.db.users revoke <token-id>        # stop one token; the user's other tokens keep working
+# A user can do the same over the API: GET /api/tokens, DELETE /api/tokens/<id> (own tokens only).
+# Users are disabled, never deleted: the database refuses to delete a user who still owns tokens or history.
+```
+
+- The UI asks for the token when the API answers 401 and keeps it in `sessionStorage` (gone when the tab closes). **Sign out** forgets it.
+- `POST /api/investigate` with a user token stores each report for that user (response field `saved_ids`). If storing fails, the
+  analysis is still returned with `saved_ids: []` and the failure is logged.
+- `GET /api/investigations` (summaries, newest first, `?limit=1-100`) and `GET /api/investigations/{id}` return **only the caller's own**
+  investigations. Someone else's id gets the same 404 as an unknown id.
+- A legacy shared key still authenticates the other endpoints, but it has no identity: it cannot read history and its investigations are not stored.
+- Each stored investigation writes an `audit_log` row (append-only at the database level; see `app/db/migrations/001_init.sql`).
+- Emails are never stored with their local part (`***@domain` only).
 
 ## Run with Docker
 
 > **Verification status:** built and run with Docker 29.9.3 / Compose v5.7.1 on Windows 11 (WSL2 backend) on 2026-11-25. Verified: images build, both containers become healthy, UI and `/api/health` answer through nginx, the API enforces the key (401 without or with a wrong key), the proxy injects the key and overrides a client-sent one, the key is absent from the served files, the backend port is not published, data survives `docker compose restart` and `down` + `up`, and compose refuses to start without `AEGIS_API_KEY`. See [Limitations](#limitations) for what remains unverified.
+>
+> **Changed since that verification (per-user tokens):** compose now also runs PostgreSQL, the shared key is optional, and nginx passes the browser's own `Authorization` header through (adding the shared key only when the browser sends none). Re-checked after the change: `docker compose config`, the PostgreSQL service reaching healthy, and the rendered nginx config against a stub backend (user token passed through unchanged, with and without a shared key). **Not re-run:** the full image build and the whole stack through the browser; the paragraphs below that describe the old shared-key flow are partly superseded.
 
 Requires Docker Engine with Compose v2. Two containers, no other services:
 
@@ -81,23 +107,25 @@ Requires Docker Engine with Compose v2. Two containers, no other services:
 
 ```bash
 cp .env.example .env
-# edit .env: set AEGIS_API_KEY (>= 16 chars; generate one with
-#   python -c "import secrets; print(secrets.token_urlsafe(32))" )
+# edit .env: set POSTGRES_PASSWORD (hex, e.g. python -c "import secrets; print(secrets.token_hex(24))")
+# leave AEGIS_API_KEY empty to require per-user tokens
 # optional: set ANTHROPIC_API_KEY to enable AI assessments
 docker compose up --build
 ```
 
-Open http://localhost:8080. Compose refuses to start if `AEGIS_API_KEY` is unset. The frontend container starts only after the backend reports healthy (`docker compose ps` shows health; `docker compose logs -f backend` shows the JSON request log).
+Open http://localhost:8080. Compose refuses to start if `POSTGRES_PASSWORD` is unset. Create the schema and your first user:
+`docker compose exec backend python -m app.db.migrate` then `docker compose exec backend python -m app.db.users add <name>`, and paste the printed token into the UI. The frontend container starts only after the backend reports healthy (`docker compose ps` shows health; `docker compose logs -f backend` shows the JSON request log).
 
 **Demo:** the graph starts empty. Click **Load demo data** (synthetic sample indicators), then **Investigate** `login-update.demo.test`, open the **Graph** tab and select nodes, and look at **History**. Without `ANTHROPIC_API_KEY` the report shows the observed graph evidence and says the AI assessment is unavailable.
 
-**How the key is handled:** `AEGIS_API_KEY` is passed to the backend (as `AEGIS_API_KEYS`) and to the nginx container, where the official image renders `frontend/nginx.conf.template` with it at start-up. nginx adds `Authorization: Bearer <key>` to every proxied `/api` request and overrides any header the browser sent. The key is never part of the built JavaScript or HTML. Consequence: **anyone who can reach the UI port has full API access**. By default the port is bound to `127.0.0.1` only; set `AEGIS_BIND=0.0.0.0` only behind your own authentication and TLS.
+**How credentials are handled:** the browser sends its own per-user token and nginx forwards it unchanged. If you set `AEGIS_API_KEY`, it is passed to the backend (as `AEGIS_API_KEYS`) and nginx adds it as `Authorization: Bearer <key>` for browsers that send no token; it is never part of the built JavaScript or HTML. **A shared key means anyone who can reach the UI port has that key's access** (without an identity); leave it unset to require tokens. By default the port is bound to `127.0.0.1` only; set `AEGIS_BIND=0.0.0.0` only behind your own authentication and TLS.
 
 **Data:** the graph persists in the `aegis-data` volume. `docker compose down` keeps it; `docker compose down -v` deletes it.
 
 | `.env` variable | Default | Meaning |
 |---|---|---|
-| `AEGIS_API_KEY` | *(required)* | Shared API key (see above) |
+| `POSTGRES_PASSWORD` | *(required)* | Password of the bundled PostgreSQL service (user tokens, investigations, audit log) |
+| `AEGIS_API_KEY` | *(empty)* | Optional legacy shared key (see below); empty = per-user tokens only |
 | `ANTHROPIC_API_KEY` | *(empty)* | Enables AI assessments; passed to the backend only |
 | `AEGIS_PORT` / `AEGIS_BIND` | `8080` / `127.0.0.1` | Host port and interface for the UI |
 | `AEGIS_ENV` | `prod` | Environment label; `prod` makes the backend require a key |
@@ -136,13 +164,16 @@ All endpoints except `/api/health` need `Authorization: Bearer <key>` when keys 
 | `POST /api/investigate` | `{workflow: triage\|correlate\|report, indicators: ["ip:1.2.3.4", ...], max_hops?}`; 1-20 ids. This is the AI endpoint and has its own rate limit |
 | `GET /api/indicators/{type}:{value}` | One indicator and its relationships (404 if absent) |
 | `GET /api/graph` | Whole graph (nodes and edges) |
+| `GET /api/health/ready` | Readiness: 503 while a configured PostgreSQL is unreachable (needs auth) |
+| `GET /api/investigations` | Your saved investigations (summaries); needs a user token and PostgreSQL |
+| `GET /api/investigations/{id}` | One saved investigation with its report; 404 if absent or not yours |
 
 Indicator ids look like `ip:203.0.113.7`, `domain:evil.test`, `hash:<hex>`, `cve:CVE-2021-44228`, `actor:Name`.
 Errors are always `{"detail": ...}`; 422 responses never echo the submitted input.
 
 ## Security notes
 
-- API keys are compared in constant time, never stored or logged (rate limiting keeps only a short hash), and unauthenticated requests are rejected before their body is parsed.
+- API keys are compared in constant time, never stored or logged (rate limiting keeps only a short hash), and unauthenticated requests are rejected before their body is parsed. User tokens (256 random bits) are looked up by SHA-256 and never stored, logged or returned; a database outage during login answers 503, not 401.
 - Failed authentication counts against the per-IP limit, which bounds key guessing.
 - Tracebacks and secrets are never returned to clients; unexpected errors give a generic 500 and are logged with a request id (`X-Request-ID`, server-generated).
 - Logs are one JSON object per line on stdout: method, path (no query string or body), status, duration, request id.
@@ -157,16 +188,16 @@ cd backend  && pip install -r requirements-dev.txt && python -m pytest -q
 cd frontend && npm run typecheck && npm test && npm run build
 ```
 
-All LLM tests use mocked clients: no API key or network is needed. Persistence, auth and rate-limit tests build their own app with explicit settings and temporary database files.
+All LLM tests use mocked clients: no API key or network is needed. Tests for the database, tokens and history run only when `AEGIS_TEST_POSTGRES_URL` points at a **disposable** database whose name ends in `_test` (see `backend/tests/test_db_audit.py`); otherwise they are skipped.
 
 ## Limitations
 
 - **Docker setup: verified on one host.** Verified as described in the Docker section, on one Windows/WSL2 host, including the UI served by the containers in Chrome (dashboard, investigate with valid, invalid and unknown indicators, graph, history, narrow viewport without horizontal overflow, backend-down error state and Retry recovery, no console errors apart from the expected gateway errors). With the backend stopped, nginx answers 504 after 3 s (`proxy_connect_timeout`). Not checked: Linux or macOS hosts, the empty-graph demo-data button in the container, a live AI assessment (no `ANTHROPIC_API_KEY` was set; reports show observed evidence and say the assessment is unavailable), the narrowest phone widths (the browser window would not go below 500 px), and `AEGIS_BIND=0.0.0.0`.
-- **Docker deployment trade-offs.** One shared key; no TLS (terminate it in front); the backend sees only the nginx container's address, so the per-IP rate limit is one shared budget for all UI users; and it must stay a single backend container.
+- **Docker deployment trade-offs.** No TLS (terminate it in front); the backend sees only the nginx container's address, so the per-IP rate limit is one shared budget for all UI users; and it must stay a single backend container.
 - **Live AI integration is unverified.** The Claude adapter has only been exercised with mocks and a fake SDK client; no real API call was ever made. The request shape (including the `server-side-fallback-2026-07-01` beta and `fallbacks="default"`), the prompts and the JSON-reply contract may need adjustment against the live API. If your account or platform rejects the fallback options, remove them in `backend/app/agents/claude.py`.
 - **Persistence is a single-process SQLite file.** The whole graph is also held in memory, so its size is bounded by RAM. Run exactly one backend process: extra workers or instances would each load their own copy and not see each other's writes. There is no encryption at rest, backup, migration tooling (only a schema-version check), or delete/update/retention API: the graph is append-only, and clearing it means deleting the database file. Rows that fail validation on startup are skipped with a logged warning rather than stopping the app.
-- **Only graph nodes and edges are persisted.** Investigation reports are not stored server-side; the UI's history lives in the browser (localStorage), and the dashboard's investigation counts come from it.
-- **Authentication is static shared keys.** There are no users, roles or per-key quotas; rotating means listing the new key next to the old one and restarting. `/api/health`, `/docs` and `/openapi.json` are public. Auth is off by default in `dev`, and a browser cannot hold a key securely (see Protecting the API).
+- **Graph and investigations are stored separately.** The graph (nodes and edges) is SQLite plus memory as before. Investigation reports are stored in PostgreSQL per user when a user token is used. There is no delete or export endpoint for them yet; the repository can delete, and a deleted user's investigations are removed with the user. Reports created before this feature (and any made with the shared key) are not stored. The UI no longer keeps history in the browser.
+- **Authentication:** per-user tokens (no expiry or rotation policy, no roles, no per-user quotas beyond the rate limit, no SSO) and optional static shared keys. Tokens are created from the command line only; there is no self-service. `/api/health`, `/docs` and `/openapi.json` are public. A browser cannot hold a token more securely than its own storage; the UI keeps it in `sessionStorage`.
 - **Rate limits are in-memory and per process** (reset on restart). Clients are identified by the direct connection IP: behind a reverse proxy every user shares the proxy's address unless you configure proxy headers yourself. Limits count requests, not cost: one `/api/investigate` request can name up to 20 indicators, each of which may run several model calls.
 - **Requests are serialized.** One lock guards the graph, held for the whole request, including model calls, so concurrent investigations queue.
 - **Body-size limit uses `Content-Length` only.** Chunked requests without that header are not capped by the app; enforce a limit at your proxy.

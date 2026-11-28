@@ -34,12 +34,50 @@ def _bounded_json(obj: object, limit: int, what: str) -> Jsonb:
     return Jsonb(obj)
 
 
-def create_investigation(conn: psycopg.Connection, sub: Submission, actor: str | None = None) -> UUID:
+def create_investigation(
+    conn: psycopg.Connection, sub: Submission, actor: str | None = None, user_id: UUID | None = None
+) -> UUID:
     row = conn.execute(
-        "INSERT INTO investigations (kind, host, host_class, target, actor) VALUES (%s, %s, %s, %s, %s) RETURNING id",
-        (sub.kind, sub.host, sub.host_class, target_for(sub), actor),
+        "INSERT INTO investigations (kind, host, host_class, target, actor, user_id) "
+        "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+        (sub.kind, sub.host, sub.host_class, target_for(sub), actor, user_id),
     ).fetchone()
     return row[0]
+
+
+INDICATOR_KINDS = ("ip", "domain", "hash", "cve", "actor")
+
+
+def save_report(
+    conn: psycopg.Connection, user_id: UUID, actor: str, workflow: str, indicator: str, report: dict
+) -> UUID:
+    """Store a finished graph-indicator investigation for `user_id` (indicator is 'type:value') and audit it,
+    in the caller's transaction. Raises ValueError for an unknown indicator type or an oversized report."""
+    kind, _, value = indicator.partition(":")
+    if kind not in INDICATOR_KINDS or not value:
+        raise ValueError("unsupported indicator")
+    row = conn.execute(
+        "INSERT INTO investigations (kind, target, status, report, actor, user_id, workflow, completed_at) "
+        "VALUES (%s, %s, 'completed', %s, %s, %s, %s, now()) RETURNING id",
+        (kind, value, _bounded_json(report, MAX_REPORT_BYTES, "report"), actor, user_id, workflow),
+    ).fetchone()
+    append_audit(
+        conn, actor, "investigation.create", row[0],
+        inputs={"kind": kind, "target": value, "workflow": workflow}, details={"kind": kind, "workflow": workflow},
+    )
+    return row[0]
+
+
+def list_investigations(conn: psycopg.Connection, user_id: UUID, limit: int = 50) -> list[dict]:
+    """Summaries (no report body) of one user's investigations, newest first."""
+    limit = max(1, min(limit, 100))
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT id, created_at AS at, workflow, kind, target, report #>> '{assessment,severity}' AS severity "
+            "FROM investigations WHERE user_id = %s ORDER BY created_at DESC, id DESC LIMIT %s",
+            (user_id, limit),
+        )
+        return cur.fetchall()
 
 
 def add_evidence(conn: psycopg.Connection, investigation_id: UUID, items: list[EvidenceItem]) -> None:
@@ -68,9 +106,14 @@ def fail_investigation(conn: psycopg.Connection, investigation_id: UUID) -> bool
     return cur.rowcount == 1
 
 
-def get_investigation(conn: psycopg.Connection, investigation_id: UUID) -> dict | None:
+def get_investigation(conn: psycopg.Connection, investigation_id: UUID, user_id: UUID | None = None) -> dict | None:
+    """One investigation with its evidence. With `user_id`, only that user's own (someone else's is None, so the
+    API cannot tell "not yours" from "does not exist")."""
     with conn.cursor(row_factory=dict_row) as cur:
-        inv = cur.execute("SELECT * FROM investigations WHERE id = %s", (investigation_id,)).fetchone()
+        inv = cur.execute(
+            "SELECT * FROM investigations WHERE id = %s AND (%s::uuid IS NULL OR user_id = %s)",
+            (investigation_id, user_id, user_id),
+        ).fetchone()
         if inv is None:
             return None
         inv["evidence"] = cur.execute(
