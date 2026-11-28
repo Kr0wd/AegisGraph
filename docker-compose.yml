@@ -5,7 +5,7 @@ name: aegisgraph
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16  # PostgreSQL 16 with the pgvector extension (RAG, migration 004)
     restart: unless-stopped
     environment:
       POSTGRES_USER: aegis

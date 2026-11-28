@@ -1,0 +1,67 @@
+{
+  "corpus_version": "1",
+  "documents": [
+    {
+      "id": "mitre-attack-phishing",
+      "title": "MITRE ATT&CK Enterprise: phishing, user execution and domain techniques (17-technique subset)",
+      "publisher": "The MITRE Corporation",
+      "url": "https://attack.mitre.org/",
+      "source_url": "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/enterprise-attack/enterprise-attack.json",
+      "license": "MITRE ATT&CK Terms of Use: non-exclusive, royalty-free licence to use ATT&CK for research, development and commercial purposes (full terms at license_url).",
+      "license_url": "https://attack.mitre.org/resources/legal-and-branding/terms-of-use/",
+      "attribution": "Copyright 2015-2026, The MITRE Corporation. MITRE ATT&CK and ATT&CK are registered trademarks of The MITRE Corporation.",
+      "version": "Enterprise ATT&CK 20.1 (2026-11-05)",
+      "retrieved_at": "2026-11-28",
+      "format": "stix",
+      "file": "files/attack-phishing-subset.json",
+      "sha256": "d6dade6a99347b65a75b4fb6a1854f0e729e22d44fcd9742db30634761a2859d",
+      "source_sha256": "539a843a7b53ed9749740b2123dddae3726b1a4831841c32aca740b011b910b5",
+      "notes": "Derived from the full STIX bundle (source_sha256) by keeping the copyright statement and techniques T1566.001-.004, T1566, T1598 and .001-.004, T1204 and .001-.003, T1583.001, T1189, T1036.005; reproduce with: python -m app.rag.ingest attack-subset <bundle> <out> <ids>."
+    },
+    {
+      "id": "rfc7208",
+      "title": "RFC 7208: Sender Policy Framework (SPF) for Authorizing Use of Domains in Email, Version 1",
+      "publisher": "IETF (published by the RFC Editor)",
+      "url": "https://www.rfc-editor.org/rfc/rfc7208",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc7208.txt",
+      "license": "IETF Trust Legal Provisions (TLP 5): copying and distributing unmodified IETF Documents is licensed; modification outside the IETF process is not. Chunks are verbatim excerpts used for internal retrieval.",
+      "license_url": "https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5/",
+      "attribution": "Copyright (c) 2014 IETF Trust and the persons identified as the document authors. All rights reserved.",
+      "version": "Standards Track, April 2014",
+      "retrieved_at": "2026-11-28",
+      "format": "rfc",
+      "file": "files/rfc7208.txt",
+      "sha256": "3cca3f2551f50d24a7b6423a7451d285df077863dab4bb261080ee87844f2d5b"
+    },
+    {
+      "id": "rfc7489",
+      "title": "RFC 7489: Domain-based Message Authentication, Reporting, and Conformance (DMARC)",
+      "publisher": "IETF (published by the RFC Editor)",
+      "url": "https://www.rfc-editor.org/rfc/rfc7489",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc7489.txt",
+      "license": "IETF Trust Legal Provisions (TLP 5): copying and distributing unmodified IETF Documents is licensed; modification outside the IETF process is not. Chunks are verbatim excerpts used for internal retrieval.",
+      "license_url": "https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5/",
+      "attribution": "Copyright (c) 2015 IETF Trust and the persons identified as the document authors. All rights reserved.",
+      "version": "Informational, March 2015",
+      "retrieved_at": "2026-11-28",
+      "format": "rfc",
+      "file": "files/rfc7489.txt",
+      "sha256": "1ac7c343cb45cad1b597a0fee05b66c80adcd0e55a2312df8c300762456d9a1b"
+    },
+    {
+      "id": "rfc6376",
+      "title": "RFC 6376: DomainKeys Identified Mail (DKIM) Signatures",
+      "publisher": "IETF (published by the RFC Editor)",
+      "url": "https://www.rfc-editor.org/rfc/rfc6376",
+      "source_url": "https://www.rfc-editor.org/rfc/rfc6376.txt",
+      "license": "IETF Trust Legal Provisions (TLP 5): copying and distributing unmodified IETF Documents is licensed; modification outside the IETF process is not. Chunks are verbatim excerpts used for internal retrieval.",
+      "license_url": "https://trustee.ietf.org/documents/trust-legal-provisions/tlp-5/",
+      "attribution": "Copyright (c) 2011 IETF Trust and the persons identified as the document authors. All rights reserved.",
+      "version": "Standards Track, September 2011",
+      "retrieved_at": "2026-11-28",
+      "format": "rfc",
+      "file": "files/rfc6376.txt",
+      "sha256": "00ae1e26aa19e0b8a6087435a524d23e824e2c31ebd62544dd714923bf8553f0"
+    }
+  ]
+}

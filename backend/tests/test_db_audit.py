@@ -3,7 +3,7 @@
 Needs a DISPOSABLE database whose name ends in _test (the fixture drops and recreates the public schema and a
 role named aegis_app, and refuses to touch any other database):
 
-    docker run -d --rm -p 127.0.0.1:55433:5432 -e POSTGRES_PASSWORD=<pw> -e POSTGRES_DB=aegis_test postgres:16-alpine
+    docker run -d --rm -p 127.0.0.1:55433:5432 -e POSTGRES_PASSWORD=<pw> -e POSTGRES_DB=aegis_test pgvector/pgvector:pg16
     AEGIS_TEST_POSTGRES_URL=postgresql://postgres:<pw>@127.0.0.1:55433/aegis_test pytest tests/test_db_audit.py
 """
 
@@ -46,7 +46,7 @@ def conn():
 def test_migrate_is_idempotent_and_records_checksums(conn):
     assert migrate(conn) == []
     rows = conn.execute("SELECT version, length(checksum) FROM schema_migrations").fetchall()
-    assert rows == [("001_init", 64), ("002_users", 64), ("003_users_restrict", 64)]
+    assert rows == [("001_init", 64), ("002_users", 64), ("003_users_restrict", 64), ("004_knowledge", 64)]
     for table in ("investigations", "evidence", "audit_log"):
         assert conn.execute("SELECT to_regclass(%s)", (table,)).fetchone()[0] is not None
 
@@ -65,12 +65,12 @@ def test_unknown_applied_migration_is_rejected(conn, tmp_path):
 def test_failed_migration_leaves_nothing_behind(conn, tmp_path):
     for f in MIGRATIONS_DIR.glob("*.sql"):
         (tmp_path / f.name).write_bytes(f.read_bytes())
-    (tmp_path / "004_bad.sql").write_text("CREATE TABLE half_done (a int);\nSELECT 1/0;")
+    (tmp_path / "005_bad.sql").write_text("CREATE TABLE half_done (a int);\nSELECT 1/0;")
     with pytest.raises(errors.DivisionByZero):
         migrate(conn, tmp_path)
     assert conn.execute("SELECT to_regclass('half_done')").fetchone()[0] is None
     versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
-    assert versions == ["001_init", "002_users", "003_users_restrict"]
+    assert versions == ["001_init", "002_users", "003_users_restrict", "004_knowledge"]
 
 
 def test_concurrent_migrations_apply_once():
@@ -84,7 +84,7 @@ def test_concurrent_migrations_apply_once():
     try:
         with ThreadPoolExecutor(4) as ex:
             results = list(ex.map(run, range(4)))
-        assert sorted(v for r in results for v in r) == ["001_init", "002_users", "003_users_restrict"]  # each applied exactly once
+        assert sorted(v for r in results for v in r) == ["001_init", "002_users", "003_users_restrict", "004_knowledge"]  # each applied exactly once
     finally:
         with psycopg.connect(URL, autocommit=True) as c:
             c.execute(RESET)

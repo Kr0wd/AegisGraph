@@ -4,3 +4,4 @@ pydantic-settings>=2.4,<3
 networkx>=3.3,<4
 anthropic>=1,<2
 psycopg[binary,pool]>=3.2,<4
+fastembed>=0.4,<1  # local embeddings for RAG (onnxruntime, no torch); model downloaded on first use
