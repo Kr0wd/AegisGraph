@@ -42,8 +42,8 @@ class FakeProvider:
     kinds = frozenset({"url", "domain", "ip"})
     version = "t1"
 
-    def __init__(self, name="fakeintel", status="not_listed", reason=None, boom=None, on_call=None):
-        self.name, self.status, self.reason, self.boom, self.on_call, self.calls = name, status, reason, boom, on_call, 0
+    def __init__(self, name="urlhaus", status="not_listed", reason=None, boom=None, on_call=None, facts=None):
+        self.name, self.status, self.reason, self.boom, self.on_call, self.facts, self.calls = name, status, reason, boom, on_call, facts or {}, 0
 
     def lookup(self, sub):
         self.calls += 1
@@ -51,7 +51,7 @@ class FakeProvider:
             self.on_call()
         if self.boom:
             raise self.boom
-        return IntelResult(provider=self.name, version=self.version, status=self.status, reason=self.reason,
+        return IntelResult(provider=self.name, version=self.version, status=self.status, reason=self.reason, facts=self.facts,
                            raw_sha256="0" * 64 if self.status != "unavailable" else None,
                            retrieved_at=datetime(2026, 11, 29, tzinfo=UTC))
 
@@ -107,7 +107,7 @@ def kinds(report):
 # ---- flow ----------------------------------------------------------------------------------------------------------
 def test_flow_collects_each_kind_of_evidence_and_never_gives_a_verdict():
     r = agent()[0].start(PHISH, ALICE)
-    assert r.status == "completed" and r.verdict == "not_assessed" and r.proposals == []
+    assert r.status == "completed" and r.risk.verdict == "no_listing_found" and r.proposals == []
     assert kinds(r) == {"observation", "verified_intel", "knowledge", "llm_inference"}
     assert r.narrative and r.narrative.cited_evidence == ["E1"] and r.gaps == []
     assert [c.id for c in r.evidence][:2] == ["E1", "E2"]
@@ -115,7 +115,7 @@ def test_flow_collects_each_kind_of_evidence_and_never_gives_a_verdict():
 
 def test_graph_shape_is_fixed_and_acyclic():
     g = agent()[0]._graph.get_graph()
-    path = ["__start__", "prepare", "features", "intel", "knowledge", "assess", "propose", "gate", "finalize", "__end__"]
+    path = ["__start__", "prepare", "features", "intel", "knowledge", "risk", "assess", "propose", "gate", "finalize", "__end__"]
     assert {(e.source, e.target) for e in g.edges} == set(itertools.pairwise(path))
 
 
@@ -208,7 +208,7 @@ def test_llm_turn_budget_ends_the_loop_with_a_gap_and_no_narrative():
     llm = FakeLLM()  # always asks for another search
     r = agent(llm=llm, budget=Budget(max_tool_calls=9, max_llm_turns=2))[0].start(PHISH, ALICE)
     assert len(llm.calls) == 2 and r.narrative is None and "AI narrative unavailable: max_iterations" in r.gaps
-    assert r.status == "completed" and r.verdict == "not_assessed"
+    assert r.status == "completed" and r.risk.verdict == "no_listing_found"
 
 
 def test_time_budget_skips_remaining_steps_but_still_finishes():
@@ -219,7 +219,7 @@ def test_time_budget_skips_remaining_steps_but_still_finishes():
     assert second.calls == 0 and llm.calls == [] and kb.queries == []
     assert "threat intel skipped: time budget exhausted" in r.gaps
     assert "knowledge skipped: time budget exhausted" in r.gaps and "assess skipped: time budget exhausted" in r.gaps
-    assert r.status == "completed" and r.narrative is None and r.verdict == "not_assessed"
+    assert r.status == "completed" and r.narrative is None and r.risk.verdict == "unknown"
 
 
 def test_deadline_also_stops_model_turns_inside_the_loop():
@@ -259,8 +259,8 @@ def test_model_supplied_actions_and_verdicts_are_ignored():
     reply = answer(recommended_actions=["block everything"], severity="high", verdict="malicious", proposals=["x"])
     r = agent(llm=FakeLLM(reply))[0].start(PHISH, ALICE)
     dumped = r.model_dump_json()
-    assert r.verdict == "not_assessed" and r.proposals == []
-    assert "block everything" not in dumped and "malicious" not in dumped
+    assert r.risk.verdict == "no_listing_found" and r.proposals == []
+    assert "block everything" not in dumped and "recommended_actions" not in dumped
 
 
 def test_narrative_is_stored_as_llm_inference_and_the_facts_keep_their_kind():
@@ -282,7 +282,7 @@ def test_hostile_text_in_evidence_reaches_the_model_only_as_quoted_data():
 # ---- failures are gaps, never "safe" -------------------------------------------------------------------------------
 def test_provider_outage_is_a_recorded_gap_with_unavailable_evidence():
     r = agent(providers=[FakeProvider("urlhaus", "unavailable", "no_key")])[0].start(PHISH, ALICE)
-    assert "urlhaus unavailable: no_key" in r.gaps and r.verdict == "not_assessed"
+    assert "urlhaus unavailable: no_key" in r.gaps and r.risk.verdict == "unknown"
     assert any(c.item.name == "intel_unavailable" and c.item.kind == "observation" for c in r.evidence)
     assert "verified_intel" not in kinds(r)
 
@@ -308,7 +308,7 @@ def test_knowledge_failure_keeps_the_run_going_and_hides_the_driver_message():
 def test_no_knowledge_and_no_llm_configured_are_gaps():
     r = InvestigationAgent(Deps(providers=[FakeProvider()])).start(PHISH, ALICE)
     assert {"knowledge base not configured", "AI narrative unavailable: no LLM configured"} <= set(r.gaps)
-    assert r.narrative is None and r.verdict == "not_assessed"
+    assert r.narrative is None and r.risk.verdict == "no_listing_found"
 
 
 def test_empty_retrieval_is_a_gap():
@@ -323,13 +323,13 @@ def test_llm_failure_is_a_gap_and_its_message_is_not_reported():
 
 # ---- review interrupt ----------------------------------------------------------------------------------------------
 def listed():
-    return [FakeProvider("fakeintel", "listed")]
+    return [FakeProvider("urlhaus", "listed")]
 
 
 def test_listing_creates_draft_proposals_and_stops_at_the_gate():
     a, _ = agent(providers=listed())
     r = a.start(PHISH, ALICE)
-    assert r.status == "awaiting_review" and r.verdict == "not_assessed"
+    assert r.status == "awaiting_review" and r.risk.verdict == "reported_malicious"
     (p,) = r.proposals
     assert (p.action, p.status, p.target) == ("block_recommendation", "draft", "login.example-bank.test")
     ev = {c.id: c.item for c in r.evidence}
@@ -346,7 +346,7 @@ def test_resume_releases_the_run_but_keeps_proposals_as_drafts():
     a, _ = agent(providers=listed())
     r = a.start(PHISH, ALICE)
     done = a.resume(r.run_id, ALICE)
-    assert done.status == "completed" and done.verdict == "not_assessed" and done.run_id == r.run_id
+    assert done.status == "completed" and done.risk.verdict == "reported_malicious" and done.run_id == r.run_id
     assert [p.status for p in done.proposals] == ["draft"]
     with pytest.raises(RunNotFound):
         a.resume(r.run_id, ALICE)  # nothing left to release
@@ -397,7 +397,7 @@ def test_completed_run_is_stored_with_evidence_and_audited(pool):
     row = repo.get_investigation(pool.conn, r.run_id, pool.alice.id)
     assert row["status"] == "completed" and row["user_id"] == pool.alice.id
     assert {e["kind"] for e in row["evidence"]} == kinds(r)
-    assert audit_actions(pool.conn, r.run_id) == ["agent.start", "agent.complete"]
+    assert audit_actions(pool.conn, r.run_id) == ["agent.start", "agent.assess", "agent.complete"]
     assert repo.get_investigation(pool.conn, r.run_id, pool.bob.id) is None  # ownership: invisible to others
 
 
@@ -409,7 +409,7 @@ def test_review_flow_is_fully_audited_and_proposals_stay_drafts_in_storage(pool)
     with pytest.raises(RunNotFound):
         a.resume(r.run_id, pool.bob)
     a.resume(r.run_id, pool.alice)
-    assert audit_actions(pool.conn, r.run_id) == ["agent.start", "agent.interrupt", "agent.review", "agent.complete"]
+    assert audit_actions(pool.conn, r.run_id) == ["agent.start", "agent.assess", "agent.interrupt", "agent.review", "agent.complete"]
     stored = repo.get_investigation(pool.conn, r.run_id, pool.alice.id)
     assert stored["status"] == "completed" and [p["status"] for p in stored["report"]["proposals"]] == ["draft"]
     assert pool.conn.execute("SELECT count(*) FROM audit_log WHERE actor = 'bob'").fetchone()[0] == 0
@@ -446,3 +446,94 @@ def test_if_the_start_cannot_be_recorded_nothing_runs():
     with pytest.raises(psycopg.OperationalError):
         agent(providers=[p], pool=Down())[0].start(PHISH, ALICE)
     assert p.calls == 0
+
+
+# ---- risk engine integration (phase 9) -----------------------------------------------------------------------------
+def test_the_model_receives_the_computed_assessment_and_cannot_change_it():
+    llm = FakeLLM(answer(verdict="reported_malicious", score=100, level="high", risk={"verdict": "reported_malicious"}))
+    r = agent(llm=llm, providers=[FakeProvider("urlhaus", "not_listed")])[0].start(PHISH, ALICE)
+    sent = json.loads(llm.calls[0]["messages"][0]["content"])["risk_assessment"]
+    assert sent["verdict"] == r.risk.verdict == "no_listing_found" and sent["score"] == r.risk.score == 0
+    assert r.proposals == [] and "safe" not in r.risk.model_dump_json().lower()
+
+
+@pytest.mark.parametrize("claim", ["The domain is safe.", "It looks benign and harmless.", "This is a legitimate site.", "Looks clean."])
+def test_a_narrative_claiming_safety_is_discarded_for_every_verdict(claim):
+    for prov in (FakeProvider("urlhaus", "not_listed"), FakeProvider("urlhaus", "listed")):
+        llm = FakeLLM(json.dumps({"summary": claim, "rationale": "r", "cited_evidence": ["E1"]}))
+        r = agent(llm=llm, providers=[prov])[0].start(PHISH, ALICE)
+        assert r.narrative is None and "AI narrative discarded: it contradicts the computed risk assessment" in r.gaps
+
+
+def test_a_narrative_may_not_claim_malicious_unless_the_engine_does():
+    claim = json.dumps({"summary": "This domain is malicious.", "rationale": "r", "cited_evidence": ["E1"]})
+    unknown = agent(llm=FakeLLM(claim))[0].start(PHISH, ALICE)
+    assert unknown.narrative is None and any("contradicts" in g for g in unknown.gaps)
+    flagged = agent(llm=FakeLLM(claim), providers=[FakeProvider("urlhaus", "listed")])[0].start(PHISH, ALICE)
+    assert flagged.narrative is not None and flagged.risk.verdict == "reported_malicious"
+
+
+def test_suspicious_never_drafts_a_block_and_malicious_does():
+    weak = FakeProvider("abuseipdb", "listed", facts={"abuse_confidence_score": 35, "total_reports": 3})
+    r = agent(providers=[weak])[0].start(PHISH, ALICE)
+    assert r.risk.verdict == "suspicious" and r.proposals == [] and r.status == "completed"
+    strong = FakeProvider("abuseipdb", "listed", facts={"abuse_confidence_score": 90, "total_reports": 30})
+    m = agent(providers=[strong])[0].start(PHISH, ALICE)
+    assert m.risk.verdict == "reported_malicious" and [p.status for p in m.proposals] == ["draft"]
+    assert m.status == "awaiting_review"
+    assert set(m.proposals[0].evidence_ids) == {i for c in m.risk.contributions for i in c.evidence_ids}
+
+
+def test_an_unrated_provider_listing_is_flagged_and_scores_nothing():
+    r = agent(providers=[FakeProvider("fakeintel", "listed")])[0].start(PHISH, ALICE)
+    assert r.risk.verdict == "unknown" and r.risk.score == 0 and r.risk.not_checked == {"fakeintel": "unrated"}
+    assert "fakeintel evidence not usable: unrated" in r.gaps and r.proposals == []
+
+
+def test_a_provider_that_raised_or_was_never_asked_blocks_no_listing_found():
+    ok = FakeProvider("urlhaus", "not_listed")
+    raised = agent(providers=[ok, FakeProvider("abuseipdb", boom=RuntimeError("x"))])[0].start(PHISH, ALICE)
+    assert raised.risk.verdict == "unknown" and raised.risk.not_checked == {"abuseipdb": "error"}
+
+    now = [0.0]
+    slow = FakeProvider("urlhaus", "not_listed", on_call=lambda: now.__setitem__(0, 1000.0))
+    skipped = agent(providers=[slow, FakeProvider("abuseipdb")], clock=lambda: now[0])[0].start(PHISH, ALICE)
+    assert skipped.risk.verdict == "unknown" and skipped.risk.not_checked == {"abuseipdb": "time_budget"}
+
+
+def test_an_outage_never_cancels_a_listing_and_a_listing_survives_a_not_listed():
+    mixed = [FakeProvider("urlhaus", "listed"), FakeProvider("abuseipdb", "unavailable", "timeout")]
+    r = agent(providers=mixed)[0].start(PHISH, ALICE)
+    assert r.risk.verdict == "reported_malicious" and r.risk.not_checked == {"abuseipdb": "timeout"}
+    conflict = [FakeProvider("urlhaus", "listed"), FakeProvider("abuseipdb", "not_listed")]
+    c = agent(providers=conflict)[0].start(PHISH, ALICE)
+    assert c.risk.verdict == "reported_malicious" and c.risk.conflicting and c.risk.confidence == "medium"
+
+
+def test_an_engine_failure_fails_closed_to_unknown(monkeypatch):
+    real = graph_module.assess_risk
+
+    def flaky(items):
+        if items:
+            raise RuntimeError("bug")
+        return real([])
+
+    monkeypatch.setattr(graph_module, "assess_risk", flaky)
+    r = agent(providers=[FakeProvider("urlhaus", "listed")])[0].start(PHISH, ALICE)
+    assert r.risk.verdict == "unknown" and "risk engine failed: RuntimeError" in r.gaps and r.proposals == []
+
+
+@needs_db
+def test_the_assessment_is_audited_with_its_inputs_and_stored_with_the_report(pool):
+    a, _ = agent(providers=listed(), pool=pool)
+    r = a.start(PHISH, pool.alice)
+    (row,) = [x for x in repo.list_audit(pool.conn, r.run_id) if x["action"] == "agent.assess"]
+    d = row["details"]
+    assert (d["rules_version"], d["verdict"], d["score"], d["level"]) == ("risk-v1", "reported_malicious", 70, "high")
+    assert d["contributions"][0]["provider"] == "urlhaus" and d["contributions"][0]["evidence_ids"] and row["inputs_sha256"]
+    a.resume(r.run_id, pool.alice)
+    assert [x["action"] for x in repo.list_audit(pool.conn, r.run_id)].count("agent.assess") == 1  # not re-recorded
+    stored = repo.get_investigation(pool.conn, r.run_id, pool.alice.id)["report"]["risk"]
+    assert stored["verdict"] == "reported_malicious" and stored["rules_version"] == "risk-v1"
+    done = next(x for x in repo.list_audit(pool.conn, r.run_id) if x["action"] == "agent.complete")["details"]
+    assert done["verdict"] == "reported_malicious" and done["score"] == 70

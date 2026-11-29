@@ -192,6 +192,26 @@ Left out on purpose: the CISA phishing pages (their reuse terms could not be ver
 
 **Run it.** The compose file now uses the `pgvector/pgvector:pg16` image (Debian-based) instead of `postgres:16-alpine`. A data volume created by the alpine image may use different text-sorting rules (musl against glibc): before switching an existing PostgreSQL volume, take a `pg_dump` backup and restore into a fresh volume or run `REINDEX DATABASE`; do not delete the old volume until you have checked the restore. A fresh volume needs nothing. Apply the schema with `python -m app.db.migrate` (it needs pgvector), then `python -m app.rag.ingest ingest`.
 
+## Risk assessment (`app/risk`, rules `risk-v1`)
+
+A pure function turns evidence into a verdict, a level and a per-evidence score breakdown. The LLM never calculates or
+changes it; it only receives the result and a narrative that contradicts it is discarded.
+
+| Rule | Evidence (`verified_intel` only) | Points |
+|---|---|---|
+| R1 | URLhaus lists the indicator | 70 |
+| R2 / R3 / R4 | AbuseIPDB score 75+ / 25-74 / 1-24 | 70 / 35 / 10 |
+| R5 | two or more providers list it | +15 (score caps at 100) |
+
+Score 70+ is `reported_malicious` (high), 25-69 `suspicious` (medium), a lower listing is `unknown` (low). All providers
+answering "not listed" is `no_listing_found`, never "safe": there is no safe verdict. A provider that is unavailable,
+skipped, malformed or without a rule is listed under `not_checked`, adds no points, and blocks `no_listing_found`; it never
+cancels another provider's listing. Features, knowledge passages, predictions and the narrative score 0.
+
+**These values are an interim policy, not measured against data. The score is not a probability.**
+`reported_malicious` means the named providers report it, not that it is proven malicious. Only that verdict drafts a
+block proposal (a draft; nothing is blocked).
+
 ## API
 
 All endpoints except `/api/health` need `Authorization: Bearer <key>` when keys are configured (401 otherwise; 429 with `Retry-After` when rate limited).
