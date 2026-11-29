@@ -212,6 +212,18 @@ cancels another provider's listing. Features, knowledge passages, predictions an
 `reported_malicious` means the named providers report it, not that it is proven malicious. Only that verdict drafts a
 block proposal (a draft; nothing is blocked).
 
+## Proposals and approval (phase 10)
+
+When an investigation's computed verdict is `reported_malicious`, the agent stores a **draft** `block_recommendation` and
+finishes (evidence, report, drafts and audit rows in one transaction). Drafts stay open until their owner decides; they
+do not expire. The investigation's **owner approves or rejects their own proposals: this is not four-eyes approval.**
+Each decision is final, one per proposal, and is audited together with the change (`proposal.create/approve/reject`,
+`export.create`; notes are stored but only their length and hash go to the audit log). PostgreSQL enforces the same
+rules (migration 005): owner linkage, `reported_malicious` only, immutable decisions, active reviewer. **Approval never
+executes anything**: there is no connector that blocks, reports or shares; the export is a file for a human to apply.
+Investigations stuck `pending` for over an hour (a crash) are marked `failed` at startup and audited (`agent.recover`);
+interrupted LLM runs are not resumed, a rerun is a new investigation. JSON export only (no PDF).
+
 ## API
 
 All endpoints except `/api/health` need `Authorization: Bearer <key>` when keys are configured (401 otherwise; 429 with `Retry-After` when rate limited).
@@ -226,6 +238,9 @@ All endpoints except `/api/health` need `Authorization: Bearer <key>` when keys 
 | `GET /api/health/ready` | Readiness: 503 while a configured PostgreSQL is unreachable (needs auth) |
 | `GET /api/investigations` | Your saved investigations (summaries); needs a user token and PostgreSQL |
 | `GET /api/investigations/{id}` | One saved investigation with its report; 404 if absent or not yours |
+| `GET /api/proposals`, `GET /api/proposals/{id}` | Your own proposals (`?status=draft\|approved\|rejected`); 404 if absent or not yours |
+| `POST /api/proposals/{id}/decision` | `{decision: approved\|rejected, note?}` (note max 500). Owner only, final: 409 if already decided, 422 if not eligible. **Records a decision only; nothing is blocked or sent** |
+| `GET /api/investigations/{id}/export` | JSON attachment: report, proposals and decisions, approved actions for a human to apply, audit excerpt, `content_sha256`; max 2 MB |
 
 Indicator ids look like `ip:203.0.113.7`, `domain:evil.test`, `hash:<hex>`, `cve:CVE-2021-44228`, `actor:Name`.
 Errors are always `{"detail": ...}`; 422 responses never echo the submitted input.

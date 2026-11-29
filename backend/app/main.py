@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api import health, routes
 from app.config import Settings, settings
+from app.db import proposals
 from app.db.pool import make_pool
 from app.db.users import authenticate as authenticate_token
 from app.db.users import well_formed
@@ -34,11 +35,27 @@ def _lookup(pool, token: str):
         return authenticate_token(conn, token)
 
 
+def _recover_in_background(pool) -> None:
+    """Once the database answers, mark investigations stuck 'pending' for over an hour as failed (idempotent, safe with
+    several workers). In a thread so a database that is still starting never delays or fails app startup."""
+
+    def run() -> None:
+        try:
+            pool.wait(timeout=30)
+        except Exception as e:  # noqa: BLE001 - the pool keeps retrying; recovery just runs at the next start
+            log.warning("stale-run recovery skipped: %s", type(e).__name__)
+            return
+        proposals.recover_stale(pool)
+
+    threading.Thread(target=run, name="aegis-recover", daemon=True).start()
+
+
 def create_app(cfg: Settings = settings) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if app.state.pg:
             app.state.pg.open(wait=False)
+            _recover_in_background(app.state.pg)
         yield
         if app.state.pg:
             app.state.pg.close(timeout=2)

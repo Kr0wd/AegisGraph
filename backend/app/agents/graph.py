@@ -10,14 +10,17 @@ What the design guarantees (each point is tested):
 - The verdict comes only from the deterministic risk engine (app.risk) over verified intel; the model receives it and
   cannot change it (a narrative that contradicts it is discarded). A failed or missing source is a recorded gap, never
   a "safe": there is no such verdict.
-- Proposals are deterministic drafts, made only for a reported_malicious verdict. When there are any, the run stops
-  at an in-run interrupt; resuming it records who reviewed and keeps every proposal a `draft`. Nothing is approved, blocked or sent (rule 5; durable approval
-  is phase 10).
+- Proposals are deterministic drafts, made only for a reported_malicious verdict. With a database, the run finishes
+  at the gate: evidence, the report and the draft proposals are stored in one transaction (app.db.proposals) and the
+  in-memory checkpoint is released. The owner approves or rejects later through the API; this module never decides
+  anything (a test pins that), and nothing is ever blocked or sent (rule 5). Without a database the run still stops at
+  the in-run interrupt and `resume` releases it (phase 8 behaviour, kept for scripts and tests).
 - Tool-call, LLM-turn and time budgets are enforced; running out is a gap.
 - LangSmith/LangChain tracing is forced off so no run data leaves the process.
 
-Limits: checkpoints are in memory (a restart loses a run waiting for review, and an abandoned run stays until the
-process ends); time is checked between steps, so one provider call may overrun by its own fetch deadline.
+Limits: without a database, checkpoints are in memory (a restart loses them); if storing fails the investigation stays
+pending until startup recovery marks it failed; time is checked between steps, so one provider call may overrun by its
+own fetch deadline.
 """
 
 import os
@@ -44,7 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.agents.llm import LLMClient, LLMError, LLMResponse
 from app.agents.loop import run_agent
 from app.agents.tools import Tool, ToolRegistry
-from app.db import repo
+from app.db import proposals, repo
 from app.db.users import AuthUser
 from app.evidence import EvidenceItem
 from app.features import extract_features
@@ -109,7 +112,8 @@ class ProposalDraft(BaseModel):
     action: Literal["block_recommendation"]
     target: str  # a public host that a provider reported
     evidence_ids: list[str]
-    status: Literal["draft"] = "draft"
+    status: Literal["draft"] = "draft"  # the state when created; the live state is in the proposals table
+    id: UUID | None = None  # set once stored (needs a database); decide through app.db.proposals / the API
 
 
 class AgentReport(BaseModel):
@@ -435,30 +439,43 @@ class InvestigationAgent:
                 "confidence": r["confidence"], "conflicting": r["conflicting"], "not_checked": r["not_checked"],
                 "contributions": [{k: c[k] for k in ("rule", "provider", "evidence_ids", "points")} for c in r["contributions"]],
             }, inputs={"scored_evidence": scored})
-        if snap.next:  # stopped at the gate
+        if snap.next:  # stopped at the gate: there are draft proposals waiting for their owner
             report = AgentReport.model_validate(_report(snap.values, "awaiting_review"))
-            self._audit(user, "agent.interrupt", run_id, {"proposals": len(report.proposals)})
-            return report
+            if self._pool:  # finish now. The owner decides later through the API; nothing waits in this process.
+                try:
+                    return self._finish(run_id, user, report)
+                finally:
+                    self._saver.delete_thread(str(run_id))
+            return report  # no database: the in-memory run can still be released with resume()
         report = AgentReport.model_validate(snap.values["report"])
         self._saver.delete_thread(str(run_id))
         if reviewed is not None:
             self._audit(user, "agent.review", run_id, {"proposals": reviewed, "status_after": "draft"})
-        self._finish(run_id, user, report)
-        return report
+        return self._finish(run_id, user, report)
 
     def _audit(self, user: AuthUser, action: str, run_id: UUID, details: dict, inputs: dict | None = None) -> None:
         if self._pool:
             with self._pool.connection() as conn:
                 repo.append_audit(conn, user.name, action, run_id, inputs=inputs, details=details)
 
-    def _finish(self, run_id: UUID, user: AuthUser, report: AgentReport) -> None:
+    def _finish(self, run_id: UUID, user: AuthUser, report: AgentReport) -> AgentReport:
+        """Store everything in one transaction (evidence, draft proposals, the completed report, audit rows) and return
+        the report with the stored proposal ids. If any part fails nothing is kept and the investigation stays pending
+        for startup recovery. Returns the report unchanged when there is no database."""
         if not self._pool:
-            return
+            return report
         with self._pool.connection() as conn, conn.transaction():
             repo.add_evidence(conn, run_id, [c.item for c in report.evidence])
-            repo.complete_investigation(conn, run_id, report.model_dump(mode="json"))
+            ids = proposals.create_drafts(conn, run_id, user, [p.model_dump(mode="json") for p in report.proposals],
+                                          report.risk.model_dump(mode="json"))
+            report = report.model_copy(update={"proposals": [p.model_copy(update={"id": i})
+                                                             for p, i in zip(report.proposals, ids, strict=True)]})
+            stored = report.model_copy(update={"status": "completed"})  # proposal state lives in the proposals table
+            if not repo.complete_investigation(conn, run_id, stored.model_dump(mode="json")):
+                raise RuntimeError("investigation is no longer pending")
             repo.append_audit(conn, user.name, "agent.complete", run_id, details={
                 "tools": report.tool_calls, "evidence": len(report.evidence), "gaps": len(report.gaps),
                 "proposals": len(report.proposals), "narrative": report.narrative is not None,
                 "verdict": report.risk.verdict, "score": report.risk.score,
             })
+        return report

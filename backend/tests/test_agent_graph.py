@@ -402,17 +402,44 @@ def test_completed_run_is_stored_with_evidence_and_audited(pool):
 
 
 @needs_db
-def test_review_flow_is_fully_audited_and_proposals_stay_drafts_in_storage(pool):
+def test_the_run_finishes_at_the_gate_and_stores_draft_proposals_durably(pool):
     a, _ = agent(providers=listed(), pool=pool)
     r = a.start(PHISH, pool.alice)
-    assert repo.get_investigation(pool.conn, r.run_id)["status"] == "pending"
-    with pytest.raises(RunNotFound):
-        a.resume(r.run_id, pool.bob)
-    a.resume(r.run_id, pool.alice)
-    assert audit_actions(pool.conn, r.run_id) == ["agent.start", "agent.assess", "agent.interrupt", "agent.review", "agent.complete"]
+    assert r.status == "awaiting_review" and [p.status for p in r.proposals] == ["draft"] and r.proposals[0].id
     stored = repo.get_investigation(pool.conn, r.run_id, pool.alice.id)
-    assert stored["status"] == "completed" and [p["status"] for p in stored["report"]["proposals"]] == ["draft"]
-    assert pool.conn.execute("SELECT count(*) FROM audit_log WHERE actor = 'bob'").fetchone()[0] == 0
+    assert stored["status"] == "completed" and stored["report"]["status"] == "completed"  # no longer pending in memory
+    row = pool.conn.execute("SELECT id, status, user_id, risk_verdict FROM proposals").fetchall()
+    assert row == [(r.proposals[0].id, "draft", pool.alice.id, "reported_malicious")]
+    assert [p["id"] for p in stored["report"]["proposals"]] == [str(r.proposals[0].id)]
+    assert audit_actions(pool.conn, r.run_id) == ["agent.start", "agent.assess", "agent.complete"]
+    assert [x["action"] for x in repo.list_audit(pool.conn, r.proposals[0].id)] == ["proposal.create"]
+    for who in (pool.alice, pool.bob):  # nothing waits in memory any more: decisions go through the API
+        with pytest.raises(RunNotFound):
+            a.resume(r.run_id, who)
+    assert not a._graph.get_state(a._config(r.run_id)).values  # checkpoint released
+
+
+@needs_db
+def test_a_storage_failure_keeps_nothing_and_leaves_the_run_for_recovery(pool, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(graph_module.proposals, "create_drafts", boom)
+    a, _ = agent(providers=listed(), pool=pool)
+    with pytest.raises(RuntimeError):
+        a.start(PHISH, pool.alice)
+    ((inv_id, status),) = pool.conn.execute("SELECT id, status FROM investigations").fetchall()
+    assert status == "pending"  # rolled back as a whole: startup recovery will mark it failed
+    assert pool.conn.execute("SELECT count(*) FROM evidence").fetchone()[0] == 0
+    assert pool.conn.execute("SELECT count(*) FROM proposals").fetchone()[0] == 0
+    assert audit_actions(pool.conn, inv_id) == ["agent.start", "agent.assess"]
+
+
+def test_the_agent_library_never_decides_a_proposal():
+    import inspect
+    import re
+
+    assert not re.search(r"\bdecide\(|proposals\.decide|import decide", inspect.getsource(graph_module))
 
 
 @needs_db
@@ -531,8 +558,7 @@ def test_the_assessment_is_audited_with_its_inputs_and_stored_with_the_report(po
     d = row["details"]
     assert (d["rules_version"], d["verdict"], d["score"], d["level"]) == ("risk-v1", "reported_malicious", 70, "high")
     assert d["contributions"][0]["provider"] == "urlhaus" and d["contributions"][0]["evidence_ids"] and row["inputs_sha256"]
-    a.resume(r.run_id, pool.alice)
-    assert [x["action"] for x in repo.list_audit(pool.conn, r.run_id)].count("agent.assess") == 1  # not re-recorded
+    assert [x["action"] for x in repo.list_audit(pool.conn, r.run_id)].count("agent.assess") == 1
     stored = repo.get_investigation(pool.conn, r.run_id, pool.alice.id)["report"]["risk"]
     assert stored["verdict"] == "reported_malicious" and stored["rules_version"] == "risk-v1"
     done = next(x for x in repo.list_audit(pool.conn, r.run_id) if x["action"] == "agent.complete")["details"]
