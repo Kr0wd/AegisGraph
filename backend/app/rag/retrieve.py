@@ -44,6 +44,8 @@ _FLAG = {
 }
 
 
+TOPICS = {**_BASE, **_FLAG}  # topic name -> fixed query phrase; the only queries the agent's search tool can issue
+
 Passage = store.Hit  # one retrieved chunk with its citation (document, publisher, licence, URL) and score
 
 

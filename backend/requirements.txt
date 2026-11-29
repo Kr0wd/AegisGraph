@@ -3,5 +3,6 @@ uvicorn>=0.30,<1
 pydantic-settings>=2.4,<3
 networkx>=3.3,<4
 anthropic>=1,<2
+langgraph==1.2.24  # fixed investigation graph (phase 8); pinned exactly, tracing is forced off in app.agents.graph
 psycopg[binary,pool]>=3.2,<4
 fastembed>=0.4,<1  # local embeddings for RAG (onnxruntime, no torch); model downloaded on first use
