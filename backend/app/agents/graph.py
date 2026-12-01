@@ -1,4 +1,4 @@
-"""Investigation agent (PLAN-v2 phase 8): a fixed LangGraph over the existing parts. A library; no endpoint uses it.
+"""Investigation agent (PLAN-v2 phase 8): a fixed LangGraph over the existing parts. Served by POST /api/submissions.
 
     prepare -> features -> intel -> knowledge -> risk -> assess -> propose -> gate (interrupt if proposals) -> finalize
 
@@ -400,7 +400,7 @@ class InvestigationAgent:
         run_id = uuid4()
         if self._pool:
             with self._pool.connection() as conn, conn.transaction():  # fail closed: no audit row, no run
-                run_id = repo.create_investigation(conn, sub, user.name, user.id)
+                run_id = repo.create_investigation(conn, sub, user.name, user.id, workflow="agent")
                 repo.append_audit(conn, user.name, "agent.start", run_id, inputs=repo.inputs_for(sub))
         state: State = {"run_id": str(run_id), "user_id": str(user.id), "submission": sub.model_dump(mode="json")}
         return self._advance(run_id, user, state)

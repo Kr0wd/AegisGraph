@@ -16,7 +16,7 @@ from app.db.users import AuthUser
 log = logging.getLogger("aegis")
 
 HEALTH_PATH = "/api/health"
-AI_PATH = "/api/investigate"
+AI_PATHS = ("/api/investigate", "/api/submissions")
 
 
 class RateLimiter:
@@ -103,7 +103,7 @@ class Protection:
             request.state.user = user
             client = f"user:{user.id}" if user else "key:" + hashlib.sha256(token.encode()).hexdigest()[:16]
 
-        if request.method == "POST" and path == AI_PATH and (wait := self.ai.check(client)):
+        if request.method == "POST" and path in AI_PATHS and (wait := self.ai.check(client)):
             return self._too_many(wait)
         return None
 

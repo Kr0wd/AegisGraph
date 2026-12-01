@@ -6,16 +6,19 @@ from uuid import UUID
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from app.agents import investigate
+from app.agents.graph import AgentReport, InvestigationAgent
 from app.agents.llm import LLMClient
 from app.agents.reports import InvestigationReport
-from app.api.deps import get_conn, get_graph, get_llm, require_user
+from app.api.deps import get_agent, get_conn, get_graph, get_llm, require_user
 from app.db import proposals, repo, users
 from app.db.users import AuthUser
 from app.graph.store import GraphStore, NodeKey, key_of
 from app.ingest.parser import parse_feed
+from app.ingest.submission import MAX_INPUT, SubmissionError
 from app.models import Indicator
 
 router = APIRouter()
@@ -129,6 +132,7 @@ class InvestigationSummary(BaseModel):
     kind: str
     target: str
     severity: str | None
+    verdict: str | None = None  # the risk engine's verdict; only agent investigations have one
 
 
 class InvestigationDetail(InvestigationSummary):
@@ -154,7 +158,34 @@ def get_investigation(
         raise HTTPException(status_code=404, detail="Investigation not found")
     row["at"] = row["created_at"]
     row["severity"] = ((row["report"] or {}).get("assessment") or {}).get("severity")
+    row["verdict"] = ((row["report"] or {}).get("risk") or {}).get("verdict")
     return row
+
+
+class SubmissionRequest(BaseModel):
+    target: str = Field(min_length=1, max_length=MAX_INPUT)  # a URL, domain, IP or email; parsed by the agent
+
+
+@router.post("/submissions", response_model=AgentReport)
+def submit(
+    req: SubmissionRequest,
+    user: Annotated[AuthUser, Depends(require_user)],
+    agent: Annotated[InvestigationAgent, Depends(get_agent)],
+    request: Request,
+) -> AgentReport:
+    """Run the investigation agent synchronously for the authenticated user and return its stored report. The same
+    report is later readable (owner only) at GET /investigations/{run_id}. A busy server answers 503, never queues."""
+    slots = request.app.state.agent_slots
+    if not slots.acquire(blocking=False):
+        raise HTTPException(status_code=503, detail="Too many investigations running; retry shortly", headers={"Retry-After": "5"})
+    try:
+        return agent.start(req.target, user)
+    except SubmissionError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except (PoolTimeout, psycopg.OperationalError):
+        raise HTTPException(status_code=503, detail="Database unavailable") from None
+    finally:
+        slots.release()
 
 
 class ProposalOut(BaseModel):

@@ -35,12 +35,13 @@ def _bounded_json(obj: object, limit: int, what: str) -> Jsonb:
 
 
 def create_investigation(
-    conn: psycopg.Connection, sub: Submission, actor: str | None = None, user_id: UUID | None = None
+    conn: psycopg.Connection, sub: Submission, actor: str | None = None, user_id: UUID | None = None,
+    workflow: str | None = None,
 ) -> UUID:
     row = conn.execute(
-        "INSERT INTO investigations (kind, host, host_class, target, actor, user_id) "
-        "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-        (sub.kind, sub.host, sub.host_class, target_for(sub), actor, user_id),
+        "INSERT INTO investigations (kind, host, host_class, target, actor, user_id, workflow) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (sub.kind, sub.host, sub.host_class, target_for(sub), actor, user_id, workflow),
     ).fetchone()
     return row[0]
 
@@ -73,7 +74,8 @@ def list_investigations(conn: psycopg.Connection, user_id: UUID, limit: int = 50
     limit = max(1, min(limit, 100))
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT id, created_at AS at, workflow, kind, target, report #>> '{assessment,severity}' AS severity "
+            "SELECT id, created_at AS at, workflow, kind, target, report #>> '{assessment,severity}' AS severity, "
+            "report #>> '{risk,verdict}' AS verdict "
             "FROM investigations WHERE user_id = %s ORDER BY created_at DESC, id DESC LIMIT %s",
             (user_id, limit),
         )

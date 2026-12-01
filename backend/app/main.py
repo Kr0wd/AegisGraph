@@ -66,6 +66,10 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     app.state.graph_lock = threading.Lock()
     # Shared by all routes via app.api.deps.get_graph; durable only when a database path is configured.
     app.state.graph = GraphStore(SqliteGraphDB(cfg.database_path) if cfg.database_path else None)
+    app.state.cfg = cfg
+    app.state.agent = None  # built on first use by app.api.deps.get_agent
+    app.state.agent_lock = threading.Lock()
+    app.state.agent_slots = threading.BoundedSemaphore(cfg.agent_max_concurrent)
     app.state.pg = make_pool(cfg)  # None unless AEGIS_POSTGRES_URL is set
     pool = app.state.pg
     protection = Protection(cfg, (lambda token: _lookup(pool, token)) if pool else None)
