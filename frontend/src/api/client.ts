@@ -85,6 +85,8 @@ export const api = {
   proposal: (id: string) => request<Proposal>(`/proposals/${encodeURIComponent(id)}`),
   decide: (id: string, decision: Decision, note?: string) =>
     request<Proposal>(`/proposals/${encodeURIComponent(id)}/decision`, post({ decision, ...(note ? { note } : {}) })),
+  /** Server-side sign-out: revokes the token this request carries. */
+  revokeCurrentToken: async (): Promise<void> => { await send("/tokens/current", { method: "DELETE" }); },
   /** The JSON export as a Blob, fetched with the bearer token (a plain link cannot send it). */
   exportInvestigation: async (id: string): Promise<{ blob: Blob; filename: string }> => {
     const res = await send(`/investigations/${encodeURIComponent(id)}/export`);

@@ -112,12 +112,12 @@ def test_migration_005_is_expand_only_and_keeps_existing_data(raw, tmp_path):
     raw.execute("INSERT INTO evidence (investigation_id, kind, name, value, source, version) "
                 "VALUES (%s,'observation','n',%s,'s','1')", (owned, Jsonb(1)))
     repo.append_audit(raw, "carol", "investigation.create", owned, details={"k": 1})
-    tables = ("users", "investigations", "evidence", "audit_log")
-    before = {t: raw.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in tables}
+    tables = {"users": "id, name, created_at, disabled_at", "investigations": "*", "evidence": "*", "audit_log": "*"}
+    before = {t: raw.execute(f"SELECT {c} FROM {t} ORDER BY 1").fetchall() for t, c in tables.items()}
     old_checksums = raw.execute("SELECT version, checksum FROM schema_migrations ORDER BY version").fetchall()
 
-    assert migrate(raw) == ["005_proposals"]
-    assert {t: raw.execute(f"SELECT * FROM {t} ORDER BY 1").fetchall() for t in tables} == before
+    assert migrate(raw) == ["005_proposals", "006_token_expiry_admin"]
+    assert {t: raw.execute(f"SELECT {c} FROM {t} ORDER BY 1").fetchall() for t, c in tables.items()} == before
     assert raw.execute("SELECT version, checksum FROM schema_migrations ORDER BY version").fetchall()[:4] == old_checksums
     assert raw.execute("SELECT count(*) FROM proposals").fetchone()[0] == 0
     assert migrate(raw) == []  # idempotent

@@ -137,6 +137,8 @@ def settings(tmp_path, **over):
 @pytest.fixture
 def env(db, tmp_path):  # noqa: F811
     tokens = {n: users.issue_token(db, user(db, n).id, "t") for n in ("alice", "bob")}
+    for n in tokens:
+        users.set_admin(db, n, True)  # ingesting into the graph is an admin operation
     cfg = settings(tmp_path)
     app = create_app(cfg)
     app.dependency_overrides[get_llm] = lambda: ScriptedLLM(ASSESSMENT)
@@ -220,6 +222,8 @@ def test_a_pre_ownership_graph_is_hidden_from_users_until_an_operator_claims_it(
     path = tmp_path / "graphs.db"
     make_v1_file(path)
     tokens = {n: users.issue_token(db, user(db, n).id, "t") for n in ("alice", "bob")}
+    for n in tokens:
+        users.set_admin(db, n, True)  # ingesting into the graph is an admin operation
     cfg = settings(tmp_path)
     h = {n: {"Authorization": f"Bearer {t}"} for n, t in tokens.items()}
 

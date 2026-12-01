@@ -43,6 +43,8 @@ export default function App() {
     void history.refresh();
   }
   function signOut() {
+    // Revoke the token on the server first (it needs the header), best effort: forgetting it locally must not depend on it.
+    void api.revokeCurrentToken().catch(() => undefined);
     clearToken();
     setSignedIn(false);
     setAuth({ needsToken: true, rejected: false });

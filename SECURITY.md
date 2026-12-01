@@ -36,7 +36,7 @@ documentation or hardening requests rather than vulnerabilities.
 
 Each point is covered by automated tests in this repository; none has been independently reviewed.
 
-- Per-user bearer tokens (256 random bits) are stored only as SHA-256 hashes; tokens and API keys are never logged.
+- Per-user bearer tokens (256 random bits) are stored only as SHA-256 hashes; tokens and API keys are never logged. User tokens expire (`AEGIS_TOKEN_TTL_DAYS`, default 90), can be rotated (`POST /api/tokens/rotate`) and are revoked server-side on sign-out (`DELETE /api/tokens/current`). Ingestion needs the admin role, granted only by an operator CLI.
   Static shared keys are compared in constant time and carry no identity: agent, proposal and export endpoints answer
   403 to them.
 - Investigations, proposals, exports and graphs are owner-scoped; another user's resource looks like a missing one

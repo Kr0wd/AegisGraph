@@ -59,6 +59,13 @@ def require_user(user: Annotated[AuthUser | None, Depends(get_optional_user)]) -
     return user
 
 
+def require_ingest_role(user: Annotated[AuthUser | None, Depends(get_optional_user)]) -> None:
+    """Feeding the graph is an admin operation for per-user tokens. A caller without an identity (legacy shared key,
+    or authentication off) keeps the access it has always had, on the shared graph only."""
+    if user is not None and not user.is_admin:
+        raise HTTPException(status_code=403, detail="The admin role is required for this endpoint")
+
+
 def get_conn(pool: Annotated[ConnectionPool | None, Depends(get_pool)]) -> Iterator[psycopg.Connection]:
     """A pooled PostgreSQL connection for one request: committed on success, rolled back on error."""
     if pool is None:

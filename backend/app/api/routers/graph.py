@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.api.deps import get_graph
+from app.api.deps import get_graph, require_ingest_role
 from app.api.ids import MAX_ID, key_or_422, parse_id
 from app.graph.store import GraphStore, key_of
 from app.ingest.parser import parse_feed
@@ -22,7 +22,7 @@ class IngestRequest(BaseModel):
     relationships: list[Relationship] = Field(default=[], max_length=1000)
 
 
-@router.post("/ingest")
+@router.post("/ingest", dependencies=[Depends(require_ingest_role)])
 def ingest(req: IngestRequest, graph: GraphStore = Depends(get_graph)) -> dict:
     valid, rejected = parse_feed(req.indicators)
     added = sum(graph.add_node(i) for i in valid)

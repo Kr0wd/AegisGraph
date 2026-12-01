@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     api_keys: SecretStr = SecretStr("")  # comma-separated bearer keys; empty = authentication disabled
     rate_limit_per_minute: int = Field(default=120, ge=0)  # all /api requests, per client IP (0 = off)
     ai_rate_limit_per_minute: int = Field(default=10, ge=0)  # POST /api/investigate, per API key (or IP) (0 = off)
+    token_ttl_days: int = Field(default=90, ge=0)  # lifetime of newly issued or rotated user tokens (0 = never expire)
     agent_max_concurrent: int = Field(default=2, ge=1, le=20)  # simultaneous POST /api/submissions runs (503 when full)
     postgres_url: SecretStr = SecretStr("")  # postgresql://user:pass@host:5432/db ; empty = PostgreSQL not used
     postgres_pool_max: int = Field(default=5, ge=1, le=50)

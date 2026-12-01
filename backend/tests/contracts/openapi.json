@@ -620,6 +620,38 @@
         "title": "InvestigationSummary",
         "type": "object"
       },
+      "IssuedToken": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "token",
+          "expires_at"
+        ],
+        "title": "IssuedToken",
+        "type": "object"
+      },
       "Narrative": {
         "description": "Model-written explanation (kind llm_inference). Opinion, not fact; extra fields the model adds are ignored.",
         "properties": {
@@ -1031,6 +1063,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1070,7 +1114,8 @@
           "label",
           "created_at",
           "last_used_at",
-          "revoked_at"
+          "revoked_at",
+          "expires_at"
         ],
         "title": "TokenInfo",
         "type": "object"
@@ -1645,6 +1690,37 @@
           }
         },
         "summary": "List Tokens"
+      }
+    },
+    "/api/tokens/current": {
+      "delete": {
+        "description": "Sign out: revoke the token this request used. Other tokens of the user keep working.",
+        "operationId": "sign_out_api_tokens_current_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Sign Out"
+      }
+    },
+    "/api/tokens/rotate": {
+      "post": {
+        "description": "Swap the token this request used for a new one (same label, fresh expiry). The old token stops working at once.",
+        "operationId": "rotate_token_api_tokens_rotate_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedToken"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Rotate Token"
       }
     },
     "/api/tokens/{token_id}": {

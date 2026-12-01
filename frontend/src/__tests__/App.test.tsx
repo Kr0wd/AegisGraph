@@ -187,10 +187,12 @@ describe("App", () => {
 
     it("signs out: forgets the token and asks for one again", async () => {
       sessionStorage.setItem("aegis.token", "aeg_ok");
-      mockApi({ "/api/graph": () => json(EMPTY), "/api/health": () => json(HEALTH), "/api/investigations": () => json([]) });
+      const revoke = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+      mockApi({ "/api/graph": () => json(EMPTY), "/api/health": () => json(HEALTH), "/api/investigations": () => json([]), "/api/tokens/current": revoke });
       const user = userEvent.setup();
       render(<App />);
       await user.click(await screen.findByRole("button", { name: "Sign out" }));
+      expect(revoke).toHaveBeenCalled();
       expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
       expect(sessionStorage.getItem("aegis.token")).toBeNull();
     });

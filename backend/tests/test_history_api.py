@@ -45,6 +45,7 @@ class Env:
     def __init__(self, conn, client):
         self.conn, self.client = conn, client
         self.alice = self.new_user("alice")
+        users.set_admin(conn, "alice", True)  # alice seeds the graph in the fixture
         self.bob = self.new_user("bob")
 
     def new_user(self, name):
@@ -88,7 +89,7 @@ def test_only_the_hash_is_stored(env):
 @needs_db
 def test_authenticate_accepts_live_tokens_and_rejects_the_rest(env):
     uid, token = env.alice
-    assert users.authenticate(env.conn, token) == users.AuthUser(id=uid, name="alice")
+    assert users.authenticate(env.conn, token) == users.AuthUser(id=uid, name="alice", is_admin=True)
     junk = ("", "aeg_", token[:-1], token + "x", token.replace("aeg_", "xyz_"), "aeg_" + "A" * 43, "' OR 1=1 --")
     for bad in junk:
         assert users.authenticate(env.conn, bad) is None

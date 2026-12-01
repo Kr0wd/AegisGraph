@@ -94,7 +94,9 @@ token is stored, so a token cannot be recovered: it is shown once, when it is is
 ```bash
 export AEGIS_POSTGRES_URL=postgresql://user:password@localhost:5432/aegis
 python -m app.db.migrate                       # create/upgrade the schema (safe to repeat)
-python -m app.db.users add alice --label laptop   # prints alice's token once; run again for a second token
+python -m app.db.users add alice --label laptop   # prints alice's token once (expires after AEGIS_TOKEN_TTL_DAYS); run again for a second token
+python -m app.db.users add alice --ttl-days 7     # a shorter-lived token (0 = never expires)
+python -m app.db.users admin alice [--off]       # grant / withdraw the admin role (effective at once)
 python -m app.db.users list
 python -m app.db.users disable alice           # all of alice's tokens stop working immediately
 python -m app.db.users tokens alice            # token ids, labels, state (never the token values)
@@ -102,6 +104,24 @@ python -m app.db.users revoke <token-id>        # stop one token; the user's oth
 # A user can do the same over the API: GET /api/tokens, DELETE /api/tokens/<id> (own tokens only).
 # Users are disabled, never deleted: the database refuses to delete a user who still owns tokens or history.
 ```
+
+**Token lifecycle.**
+
+| Step | How | Effect |
+|---|---|---|
+| Create | `python -m app.db.users add <name>` (operator) | The raw token is printed once; only its SHA-256 is stored. It expires `AEGIS_TOKEN_TTL_DAYS` (default 90, `0` = never) after creation, or `--ttl-days` if given. |
+| Expire | automatic | An expired token is answered `401` like an unknown one. Tokens created before this feature have no expiry until they are rotated or revoked. |
+| Rotate | `POST /api/tokens/rotate` with the token to replace | Returns a new token (same label, fresh expiry) once; the presented token is revoked in the same transaction, other tokens of the user are untouched. A shared key gets `403`; a revoked or expired token `401`. |
+| Revoke | `DELETE /api/tokens/<id>`, or `python -m app.db.users revoke <id>` | One token stops working at once. |
+| Sign out | `DELETE /api/tokens/current` (the UI's **Sign out** calls it) | Revokes the token the request carried, on the server; the UI then forgets it. |
+
+Rotation, revocation and issue are written to the audit log by token id, never by token value.
+
+**Admin role.** `POST /api/ingest` (feeding the graph) needs a user with the admin role: `403` for other user tokens.
+Reads stay open to every user. Callers without an identity (a legacy shared key, or authentication off) keep their
+existing access to the shared graph. The role is granted only by an operator with `python -m app.db.users admin <name>`;
+an admin still reaches only their own graph. The knowledge-corpus commands (`python -m app.rag.ingest`) are
+operator-only CLI (they need database credentials); there is no corpus HTTP endpoint to protect.
 
 - The UI asks for the token when the API answers 401 and keeps it in `sessionStorage` (gone when the tab closes). **Sign out** forgets it.
 - `POST /api/investigate` with a user token stores each report for that user (response field `saved_ids`). If storing fails, the

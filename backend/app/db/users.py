@@ -3,7 +3,8 @@ issue time, and cannot be recovered. Tokens carry 256 bits of randomness, so a f
 appropriate (it is a lookup key, not a password hash).
 
 CLI (uses AEGIS_POSTGRES_URL):
-    python -m app.db.users add alice [--label laptop]   # creates the user if needed, prints a NEW token once
+    python -m app.db.users add alice [--label laptop] [--ttl-days N]   # creates the user if needed, prints a NEW token once
+    python -m app.db.users admin alice [--off]          # grant (or with --off, withdraw) the admin role
     python -m app.db.users disable alice                # all of alice's tokens stop working
     python -m app.db.users tokens alice                 # token ids, labels and state (never the tokens)
     python -m app.db.users revoke <token-id>            # stop one token; the user's other tokens keep working
@@ -15,7 +16,8 @@ import hashlib
 import re
 import secrets
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from uuid import UUID
 
 import psycopg
@@ -32,6 +34,8 @@ _NAME = re.compile(r"^[a-z][a-z0-9_.-]{1,63}$")
 class AuthUser:
     id: UUID
     name: str
+    is_admin: bool = False
+    token_id: UUID | None = field(default=None, compare=False)  # the token this request presented
 
 
 def hash_token(token: str) -> str:
@@ -49,12 +53,19 @@ def create_user(conn: psycopg.Connection, name: str) -> UUID:
     return row[0]
 
 
-def issue_token(conn: psycopg.Connection, user_id: UUID, label: str = "") -> str:
+def issue_token(conn: psycopg.Connection, user_id: UUID, label: str = "", ttl_days: int = 0) -> str:
+    """A new token (shown once). It expires `ttl_days` from now; 0 means it never expires."""
+    return _issue(conn, user_id, label, ttl_days)[0]
+
+
+def _issue(conn: psycopg.Connection, user_id: UUID, label: str, ttl_days: int) -> tuple[str, UUID]:
     token = TOKEN_PREFIX + secrets.token_urlsafe(32)
-    conn.execute(
-        "INSERT INTO api_tokens (user_id, token_sha256, label) VALUES (%s, %s, %s)", (user_id, hash_token(token), label)
-    )
-    return token
+    row = conn.execute(
+        "INSERT INTO api_tokens (user_id, token_sha256, label, expires_at) "
+        "VALUES (%s, %s, %s, CASE WHEN %s > 0 THEN now() + make_interval(days => %s) END) RETURNING id",
+        (user_id, hash_token(token), label, ttl_days, ttl_days),
+    ).fetchone()
+    return token, row[0]
 
 
 def well_formed(token: str) -> bool:
@@ -67,8 +78,9 @@ def authenticate(conn: psycopg.Connection, token: str) -> AuthUser | None:
     if not well_formed(token):
         return None
     row = conn.execute(
-        "SELECT t.id, u.id, u.name FROM api_tokens t JOIN users u ON u.id = t.user_id "
-        "WHERE t.token_sha256 = %s AND t.revoked_at IS NULL AND u.disabled_at IS NULL",
+        "SELECT t.id, u.id, u.name, u.is_admin FROM api_tokens t JOIN users u ON u.id = t.user_id "
+        "WHERE t.token_sha256 = %s AND t.revoked_at IS NULL AND u.disabled_at IS NULL "
+        "AND (t.expires_at IS NULL OR t.expires_at > now())",
         (hash_token(token),),
     ).fetchone()
     if row is None:
@@ -78,7 +90,7 @@ def authenticate(conn: psycopg.Connection, token: str) -> AuthUser | None:
         "WHERE id = %s AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
         (row[0],),
     )
-    return AuthUser(id=row[1], name=row[2])
+    return AuthUser(id=row[1], name=row[2], is_admin=row[3], token_id=row[0])
 
 
 def disable_user(conn: psycopg.Connection, name: str) -> bool:
@@ -90,11 +102,25 @@ def list_tokens(conn: psycopg.Connection, user_id: UUID) -> list[dict]:
     """A user's tokens (id, label, timestamps), newest first. The token value is not recoverable."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT id, label, created_at, last_used_at, revoked_at FROM api_tokens "
+            "SELECT id, label, created_at, last_used_at, revoked_at, expires_at FROM api_tokens "
             "WHERE user_id = %s ORDER BY created_at DESC, id DESC",
             (user_id,),
         )
         return cur.fetchall()
+
+
+def rotate_token(conn: psycopg.Connection, user: AuthUser, ttl_days: int) -> tuple[str, UUID] | None:
+    """Replace the token `user` authenticated with by a new one (same label, fresh expiry) in the caller's
+    transaction: the old token stops working as the new one is created. None if the old one was revoked meanwhile."""
+    if user.token_id is None or not revoke_token(conn, user.token_id, user.id):
+        return None
+    label = conn.execute("SELECT label FROM api_tokens WHERE id = %s", (user.token_id,)).fetchone()[0]
+    return _issue(conn, user.id, label, ttl_days)
+
+
+def set_admin(conn: psycopg.Connection, name: str, admin: bool) -> bool:
+    cur = conn.execute("UPDATE users SET is_admin = %s WHERE name = %s AND disabled_at IS NULL", (admin, name))
+    return cur.rowcount == 1
 
 
 def revoke_token(conn: psycopg.Connection, token_id: UUID, user_id: UUID | None = None) -> bool:
@@ -116,6 +142,10 @@ def main(argv: list[str] | None = None) -> int:
     add = sub.add_parser("add")
     add.add_argument("name")
     add.add_argument("--label", default="", help="free text, max 64 characters (e.g. the device)")
+    add.add_argument("--ttl-days", type=int, default=None, help="token lifetime (default AEGIS_TOKEN_TTL_DAYS; 0 = never)")
+    adm = sub.add_parser("admin")
+    adm.add_argument("name")
+    adm.add_argument("--off", action="store_true", help="withdraw the admin role")
     sub.add_parser("list")
     dis = sub.add_parser("disable")
     dis.add_argument("name")
@@ -125,7 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     rev.add_argument("token_id", type=UUID)
     args = p.parse_args(argv)
 
-    url = Settings().postgres_url.get_secret_value()
+    cfg = Settings()
+    url = cfg.postgres_url.get_secret_value()
     if not url:
         print("AEGIS_POSTGRES_URL is not set", file=sys.stderr)
         return 2
@@ -136,9 +167,18 @@ def main(argv: list[str] | None = None) -> int:
                     print("label is too long", file=sys.stderr)
                     return 2
                 uid = create_user(conn, args.name)
-                token = issue_token(conn, uid, args.label)
-                repo.append_audit(conn, "cli", "token.issue", uid, details={"user": args.name, "label": args.label})
-                print(f"user {args.name}: token (shown once, store it now):\n{token}")
+                ttl = cfg.token_ttl_days if args.ttl_days is None else max(args.ttl_days, 0)
+                token, tid = _issue(conn, uid, args.label, ttl)
+                details = {"user": args.name, "label": args.label, "ttl_days": ttl}
+                repo.append_audit(conn, "cli", "token.issue", tid, details=details)
+                life = f"expires in {ttl} days" if ttl else "never expires"
+                print(f"user {args.name}: token (shown once, store it now; {life}):\n{token}")
+            elif args.cmd == "admin":
+                ok = set_admin(conn, args.name, not args.off)
+                if ok:
+                    repo.append_audit(conn, "cli", "user.admin_off" if args.off else "user.admin_on", details={"user": args.name})
+                print("ok" if ok else "no such active user")
+                return 0 if ok else 1
             elif args.cmd == "disable":
                 ok = disable_user(conn, args.name)
                 if ok:
@@ -151,8 +191,9 @@ def main(argv: list[str] | None = None) -> int:
                     print("no such user")
                     return 1
                 for t in list_tokens(conn, row[0]):
-                    state = "revoked" if t["revoked_at"] else "live"
-                    print(f"{t['id']}	{state}	{t['label']}	used {t['last_used_at'] or 'never'}")
+                    expired = t["expires_at"] is not None and t["expires_at"] <= datetime.now(UTC)
+                    state = "revoked" if t["revoked_at"] else "expired" if expired else "live"
+                    print(f"{t['id']}\t{state}\t{t['label']}\tused {t['last_used_at'] or 'never'}\texpires {t['expires_at'] or 'never'}")
             elif args.cmd == "revoke":
                 ok = revoke_token(conn, args.token_id)
                 if ok:
