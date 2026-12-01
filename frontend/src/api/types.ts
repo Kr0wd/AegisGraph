@@ -1,4 +1,5 @@
-export type Severity = "low" | "medium" | "high" | "unknown";
+export type Verdict = "reported_malicious" | "suspicious" | "no_listing_found" | "unknown"; // deliberately no "safe"
+export type Severity ="low" | "medium" | "high" | "unknown";
 
 export interface Evidence { id: string; source: string; relation: string; target: string }
 export interface RelatedNode { type: string; value: string; hops: number }
@@ -56,3 +57,62 @@ export interface IngestResult {
 }
 
 export interface Health { status: string; app: string; env: string }
+
+// ---- investigation agent (POST /api/submissions) and proposals; mirrors the backend models ----
+
+export type EvidenceKind = "verified_intel" | "observation" | "model_prediction" | "knowledge" | "llm_inference";
+export interface EvidenceItem { kind: EvidenceKind; name: string; value: boolean | number | string; source: string; version: string }
+export interface CitedEvidence { id: string; item: EvidenceItem } // id: E1, E2, ...
+
+export interface RiskContribution { rule: string; provider: string | null; evidence_ids: string[]; points: number; reason: string }
+export interface RiskAssessment {
+  rules_version: string;
+  policy: string;
+  score: number;
+  level: "high" | "medium" | "low" | "unknown";
+  verdict: Verdict;
+  confidence: "high" | "medium" | "low" | "none";
+  conflicting: boolean;
+  summary: string;
+  contributions: RiskContribution[];
+  not_checked: Record<string, string>;
+  considered: Record<string, number>;
+}
+
+export interface AgentNarrative { origin: "ai"; summary: string; rationale: string; cited_evidence: string[] }
+export interface ProposalDraft {
+  action: "block_recommendation";
+  target: string;
+  evidence_ids: string[];
+  status: "draft";
+  id: string | null;
+}
+export interface AgentReport {
+  run_id: string;
+  status: "awaiting_review" | "completed";
+  risk: RiskAssessment;
+  submission: Record<string, unknown>; // kind, redacted target, host class, flags
+  evidence: CitedEvidence[];
+  narrative: AgentNarrative | null;
+  proposals: ProposalDraft[];
+  gaps: string[];
+  tool_calls: string[];
+}
+export interface AgentInvestigationDetail extends Omit<InvestigationDetail, "report"> { report: AgentReport | null }
+
+export type ProposalStatus = "draft" | "approved" | "rejected";
+export type Decision = "approved" | "rejected";
+export interface Proposal {
+  id: string;
+  investigation_id: string;
+  action: string;
+  target: string;
+  evidence_ids: string[];
+  risk_verdict: string;
+  risk_score: number;
+  rules_version: string;
+  status: ProposalStatus;
+  created_at: string;
+  decided_at: string | null;
+  decision_note: string | null;
+}

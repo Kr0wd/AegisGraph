@@ -1,5 +1,6 @@
 import type {
-  GraphSnapshot, Health, IngestResult, InvestigateResponse, InvestigationDetail, InvestigationSummary, Workflow,
+  AgentInvestigationDetail, AgentReport, Decision, GraphSnapshot, Health, IngestResult, InvestigateResponse,
+  InvestigationDetail, InvestigationSummary, Proposal, ProposalStatus, Workflow,
 } from "./types";
 
 export class ApiError extends Error {
@@ -8,7 +9,7 @@ export class ApiError extends Error {
   }
 }
 
-async function readDetail(res: Response): Promise<string> {
+async function readDetail(res: Response): Promise<string | null> {
   try {
     const body = await res.json();
     const d = body?.detail;
@@ -17,7 +18,7 @@ async function readDetail(res: Response): Promise<string> {
   } catch {
     /* non-JSON error body */
   }
-  return `Request failed (${res.status})`;
+  return null;
 }
 
 // The personal API token lives in sessionStorage: gone when the tab closes, never written to localStorage.
@@ -38,7 +39,7 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
   onUnauthorized = fn;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   let res: Response;
   const token = getToken();
   const headers: Record<string, string> = {
@@ -52,11 +53,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (res.status === 401) onUnauthorized?.();
   if (!res.ok) {
-    // A proxy answers 502/503/504 when the backend itself is down.
-    if ([502, 503, 504].includes(res.status)) throw new ApiError(`Cannot reach the API (gateway error ${res.status}). Is the backend running?`, res.status);
-    throw new ApiError(await readDetail(res), res.status);
+    const detail = await readDetail(res);
+    // A proxy answers 502/503/504 when the backend itself is down; a backend 503 carries its own reason.
+    if (detail === null && [502, 503, 504].includes(res.status)) throw new ApiError(`Cannot reach the API (gateway error ${res.status}). Is the backend running?`, res.status);
+    throw new ApiError(detail ?? `Request failed (${res.status})`, res.status);
   }
-  return (await res.json()) as T;
+  return res;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return (await (await send(path, init)).json()) as T;
 }
 
 const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
@@ -70,6 +76,31 @@ export const api = {
     request<InvestigateResponse>("/investigate", post({ workflow, indicators: [indicator] })),
   investigations: () => request<InvestigationSummary[]>("/investigations"),
   investigation: (id: string) => request<InvestigationDetail>(`/investigations/${encodeURIComponent(id)}`),
+  /** Run the investigation agent (synchronous, can take a minute). Needs a personal token: a shared key gets 403. */
+  submit: (target: string) => request<AgentReport>("/submissions", post({ target })),
+  /** A stored agent investigation (owner only); its `report` is an AgentReport. */
+  submission: (id: string) => request<AgentInvestigationDetail>(`/investigations/${encodeURIComponent(id)}`),
+  proposals: (status?: ProposalStatus) =>
+    request<Proposal[]>(`/proposals${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  proposal: (id: string) => request<Proposal>(`/proposals/${encodeURIComponent(id)}`),
+  decide: (id: string, decision: Decision, note?: string) =>
+    request<Proposal>(`/proposals/${encodeURIComponent(id)}/decision`, post({ decision, ...(note ? { note } : {}) })),
+  /** The JSON export as a Blob, fetched with the bearer token (a plain link cannot send it). */
+  exportInvestigation: async (id: string): Promise<{ blob: Blob; filename: string }> => {
+    const res = await send(`/investigations/${encodeURIComponent(id)}/export`);
+    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
+    return { blob: await res.blob(), filename: name ?? `aegis-investigation-${id}.json` };
+  },
 };
+
+/** Hand a Blob to the browser as a file download. */
+export function saveBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : "Unexpected error");
