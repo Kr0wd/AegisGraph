@@ -39,7 +39,10 @@ Each point is covered by automated tests in this repository; none has been indep
 - Per-user bearer tokens (256 random bits) are stored only as SHA-256 hashes; tokens and API keys are never logged.
   Static shared keys are compared in constant time and carry no identity: agent, proposal and export endpoints answer
   403 to them.
-- Investigations, proposals and exports are owner-scoped; another user's resource looks like a missing one (404).
+- Investigations, proposals, exports and graphs are owner-scoped; another user's resource looks like a missing one
+  (404). A user's graph (ingest, lookup, snapshot, legacy investigations) is readable and writable only with that
+  user's token. Callers without an identity (a shared key, or no authentication) use a separate `shared` graph and
+  cannot reach any user's graph.
 - The audit log is append-only (database triggers block update, delete and truncate). Email local parts are never
   stored; audit inputs are hashed over the redacted form.
 - Proposals are drafts. A decision is recorded by the owner on an explicit action, is final, and **executes nothing**:
@@ -55,7 +58,8 @@ Each point is covered by automated tests in this repository; none has been indep
 - **Unverified live integrations.** The Claude request path of the agent and live URLhaus and AbuseIPDB calls have only
   been exercised with mocks and fixtures; real-service behaviour may differ.
 - **Shared keys.** If `AEGIS_API_KEY` is set, anyone who can reach the UI port has that key's access (without an
-  identity). Leave it unset to require per-user tokens.
+  identity), including everything in the single `shared` graph, which is where graph data written before graph
+  ownership was added lives until an operator moves it to a user. Leave the key unset to require per-user tokens.
 - **Tokens:** no expiry, rotation policy, roles, SSO or per-user quotas; revocation is manual.
 - **No TLS in the bundled stack.** Terminate TLS in front of it. The UI port binds to `127.0.0.1` by default.
 - **Per-process state.** Rate limits and the agent concurrency cap are in memory and per process, and the backend must

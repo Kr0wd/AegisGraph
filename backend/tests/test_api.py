@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.agents.claude import ClaudeClient
 from app.agents.llm import LLMError
 from app.api.deps import get_llm
-from app.graph.store import GraphStore
+from app.graph.registry import GraphRegistry
 from app.main import app
 from tests.test_agents import ScriptedLLM, final
 
@@ -21,7 +21,7 @@ def ai(severity="high", cited=("E1",)):
 @pytest.fixture
 def api():
     """Fresh graph per test; LLM replaced by a scripted mock (settable via api.llm)."""
-    app.state.graph = GraphStore()
+    app.state.graphs = GraphRegistry()
     holder = NS(llm=ScriptedLLM())
     app.dependency_overrides[get_llm] = lambda: holder.llm
     c = TestClient(app, raise_server_exceptions=False)

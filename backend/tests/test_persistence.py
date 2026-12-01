@@ -83,12 +83,12 @@ def test_unreadable_stored_rows_are_skipped_and_reported(tmp_path, caplog):
     populate(g)
     g.close()
     conn = sqlite3.connect(path)
-    conn.executemany("INSERT INTO nodes VALUES (?, ?, ?)", [
+    conn.executemany("INSERT INTO nodes VALUES ('shared', ?, ?, ?)", [
         ("ip", "1.1.1.1", "{not json"),
         ("ip", "2.2.2.2", IP.model_dump_json()),  # key does not match its data
         ("ip", "999.9.9.9", '{"type": "ip", "value": "999.9.9.9"}'),  # no longer valid
     ])
-    conn.executemany("INSERT INTO edges VALUES (?, ?, ?, ?, ?)", [
+    conn.executemany("INSERT INTO edges VALUES ('shared', ?, ?, ?, ?, ?)", [
         ("actor", "Sample Actor", "uses", "ip", "198.51.100.1"),  # unknown node
         ("ip", "203.0.113.7", "uses", "actor", "Sample Actor"),  # relationship not allowed
     ])
@@ -123,7 +123,7 @@ def test_api_data_survives_backend_restart(tmp_path):
         "relationships": [{"source": "domain:evil.test", "relation": "resolves_to", "target": "ip:203.0.113.7"}],
     })
     assert r.json()["indicators_added"] == 2
-    first.state.graph.close()  # simulates the process exiting
+    first.state.graphs.close()  # simulates the process exiting
 
     second = create_app(cfg)
     c = TestClient(second)
@@ -131,7 +131,7 @@ def test_api_data_survives_backend_restart(tmp_path):
     assert {n["id"] for n in body["nodes"]} == {"domain:evil.test", "ip:203.0.113.7"} and len(body["edges"]) == 1
     assert c.get("/api/indicators/domain:evil.test").status_code == 200
     assert c.post("/api/ingest", json={"indicators": [{"type": "domain", "value": "evil.test"}]}).json()["indicators_duplicate"] == 1
-    second.state.graph.close()
+    second.state.graphs.close()
 
 
 def test_empty_database_path_means_memory_only(tmp_path, caplog):

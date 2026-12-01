@@ -16,8 +16,8 @@ from app.db import proposals
 from app.db.pool import make_pool
 from app.db.users import authenticate as authenticate_token
 from app.db.users import well_formed
-from app.graph.persistence import SqliteGraphDB
-from app.graph.store import GraphStore
+from app.graph.persistence import SHARED_OWNER, SqliteGraphDB
+from app.graph.registry import GraphRegistry
 from app.logging_config import configure_logging
 from app.security import Protection
 
@@ -59,13 +59,14 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         yield
         if app.state.pg:
             app.state.pg.close(timeout=2)
-        app.state.graph.close()
+        app.state.graphs.close()
 
     # No debug mode: tracebacks are logged server-side and never returned to clients.
     app = FastAPI(title=cfg.app_name, lifespan=lifespan)
     app.state.graph_lock = threading.Lock()
-    # Shared by all routes via app.api.deps.get_graph; durable only when a database path is configured.
-    app.state.graph = GraphStore(SqliteGraphDB(cfg.database_path) if cfg.database_path else None)
+    graph_db = SqliteGraphDB(cfg.database_path) if cfg.database_path else None
+    # One graph per owner, reached only through app.api.deps.get_graph; durable only when a database path is set.
+    app.state.graphs = GraphRegistry(graph_db)
     app.state.cfg = cfg
     app.state.agent = None  # built on first use by app.api.deps.get_agent
     app.state.agent_lock = threading.Lock()
@@ -75,6 +76,9 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     protection = Protection(cfg, (lambda token: _lookup(pool, token)) if pool else None)
     if not protection.keys and not pool:
         log.warning("API authentication is disabled (AEGIS_API_KEYS is empty); do not expose this service")
+    elif pool and graph_db and (shared := graph_db.owners().get(SHARED_OWNER, 0)):
+        log.info("the shared graph (%d nodes: shared API key or no authentication) is hidden from personal tokens; "
+                 "to give it to a user: python -m app.graph.claim", shared)
     if not cfg.database_path:
         log.warning("persistence is disabled (AEGIS_DATABASE_PATH is empty); the graph is lost on restart")
 

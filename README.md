@@ -22,7 +22,7 @@ frontend (React + TS + Vite)  --/api-->  FastAPI (backend/app/main.py, api/)
 
 - **Ingest:** `models.py` defines the indicator models (normalization + size limits); `ingest/parser.py` validates a feed record by record.
 - **Graph:** `GraphStore` keeps nodes keyed by `(type, value)` and typed relationships (only `ALLOWED_RELATIONS` are accepted). It is the in-memory working copy used for all queries.
-- **Persistence:** `SqliteGraphDB` (stdlib `sqlite3`, no new dependency) stores nodes and edges. Every new node/edge is written to SQLite *before* it is added in memory, and the store is rebuilt from the file at startup.
+- **Persistence and ownership:** `SqliteGraphDB` (stdlib `sqlite3`, no new dependency) stores nodes and edges, each row tagged with its **owner**. Every new node/edge is written to SQLite *before* it is added in memory. `GraphRegistry` keeps one in-memory `GraphStore` per owner, rebuilt from that owner's rows the first time the owner is used. A personal token owns its user's graph; callers without an identity (a legacy shared key, or authentication switched off) share one `shared` graph. See "Graph ownership" below.
 - **Agents:** `run_agent` is a small tool-using loop over an `LLMClient`. Only registered tools run, arguments are validated, tool failures go back to the model as error results, and iterations are capped.
 - **Workflows:** observed facts and numbered evidence (`E1`, `E2`, ...) are built in code from the graph. The model only writes the assessment, and its evidence citations are checked against the real ids. Failures are listed under `gaps`; the observed data is still returned.
 - **API:** thin FastAPI layer with request validation, consistent `{"detail": ...}` errors, structured logs, API-key auth, rate limiting, optional CORS.
@@ -108,7 +108,7 @@ python -m app.db.users revoke <token-id>        # stop one token; the user's oth
   analysis is still returned with `saved_ids: []` and the failure is logged.
 - `GET /api/investigations` (summaries, newest first, `?limit=1-100`) and `GET /api/investigations/{id}` return **only the caller's own**
   investigations. Someone else's id gets the same 404 as an unknown id.
-- A legacy shared key still authenticates the other endpoints, but it has no identity: it cannot read history and its investigations are not stored.
+- A legacy shared key still authenticates the other endpoints, but it has no identity: it cannot read history, its investigations are not stored, and it works only on the **shared graph** (see "Graph ownership").
 - Each stored investigation writes an `audit_log` row (append-only at the database level; see `app/db/migrations/001_init.sql`).
 - Emails are never stored with their local part (`***@domain` only).
 
@@ -251,6 +251,32 @@ cancels another provider's listing. Features, knowledge passages, predictions an
 `reported_malicious` means the named providers report it, not that it is proven malicious. Only that verdict drafts a
 block proposal (a draft; nothing is blocked).
 
+## Graph ownership (phase 13a)
+
+Each user has their own graph. `POST /api/ingest`, `GET /api/graph`, `GET /api/indicators/{id}` and the graph used by
+`POST /api/investigate` all work on the graph of whoever the request is authenticated as: a personal token reaches only
+its own user's graph, and one user can neither read, extend nor link to another's (the same indicator is simply a
+separate node for each). The API paths and schemas did not change.
+
+Callers **without a personal identity** (a legacy shared API key, or authentication switched off for local development)
+share one graph, called `shared`: exactly the single graph everyone used before. It is not an admin view: it cannot read
+any user's graph, and no personal token can read it. For real isolation, set no shared key.
+
+**Upgrading an existing database** (`AEGIS_DATABASE_PATH`, schema v1 to v2). On first start the file is copied to
+`<file>.v1.bak` (never overwriting an earlier backup), then every existing node and relationship is moved to the
+`shared` owner in one transaction. Nothing is lost and nothing is shown to any user: your old graph stays visible only
+to shared-key or unauthenticated callers. To give it to a user, an operator runs (needs shell access, the SQLite file
+and PostgreSQL, no API and no admin role):
+
+```bash
+python -m app.graph.claim --list      # node count per owner
+python -m app.graph.claim alice       # move the shared graph into alice's graph (merging), audited as graph.claim
+```
+
+then restarts the backend (graphs are cached in memory). Rollback: stop, restore `<file>.v1.bak`, start the previous
+version (it refuses a v2 file, so it cannot damage one). At startup, if per-user tokens are enabled and the shared graph
+holds data, an info line says so.
+
 ## Proposals and approval (phase 10)
 
 When an investigation's computed verdict is `reported_malicious`, the agent stores a **draft** `block_recommendation` and
@@ -321,13 +347,13 @@ All LLM tests use mocked clients: no API key or network is needed. Tests for the
 - **Approval executes nothing.** Approving a proposal records who decided and when, in the database and the audit log. AegisGraph has no connector that blocks, reports or shares anything; the export is a file for a human to act on. It is a single-owner decision, not four-eyes approval.
 - **Agent runs are synchronous.** The request stays open for the whole run (the UI has no cancel); a run that crashes mid-way stays `pending` until startup recovery marks it `failed` after an hour. A run's stored report has no graph data (the agent has no graph tools), so the Analyze page links to the Graph tab only when the host is already in the graph.
 - **Live AI integration is unverified.** The Claude adapter has only been exercised with mocks and a fake SDK client; no real API call was ever made. The request shape (including the `server-side-fallback-2026-07-01` beta and `fallbacks="default"`), the prompts and the JSON-reply contract may need adjustment against the live API. If your account or platform rejects the fallback options, remove them in `backend/app/agents/claude.py`.
-- **Persistence is a single-process SQLite file.** The whole graph is also held in memory, so its size is bounded by RAM. Run exactly one backend process: extra workers or instances would each load their own copy and not see each other's writes. There is no encryption at rest, backup, migration tooling (only a schema-version check), or delete/update/retention API: the graph is append-only, and clearing it means deleting the database file. Rows that fail validation on startup are skipped with a logged warning rather than stopping the app.
-- **Graph and investigations are stored separately.** The graph (nodes and edges) is SQLite plus memory as before. Investigation reports are stored in PostgreSQL per user when a user token is used. There is no delete endpoint for them (export exists, see Proposals); the repository can delete, and users are disabled, not deleted: the database refuses to delete a user who still owns tokens or investigations. Reports created before this feature (and any made with the shared key) are not stored. The UI no longer keeps history in the browser.
+- **Persistence is a single-process SQLite file.** Every loaded owner's graph is also held in memory (loaded on first use, never evicted), so total size is bounded by RAM. Run exactly one backend process: extra workers or instances would each load their own copy and not see each other's writes. There is no encryption at rest, scheduled backup, or delete/update/retention API (the only migration is the one-time v1 to v2 upgrade described under "Graph ownership"): the graph is append-only, and clearing it means deleting the database file. Rows that fail validation on startup are skipped with a logged warning rather than stopping the app.
+- **Graph and investigations are stored separately.** The graph (nodes and edges) is SQLite plus memory as before. Investigation reports are stored in PostgreSQL per user when a user token is used. There is no delete endpoint for them (export exists, see Proposals); the repository can delete, and users are disabled, not deleted: the database refuses to delete a user who still owns tokens or investigations. Reports created before this feature (and any made with the shared key) are not stored. The UI no longer keeps history in the browser. Graph owners are user ids kept as text in the SQLite file, with no foreign key to PostgreSQL: a user who is disabled keeps their graph, and nothing removes a graph.
 - **Authentication:** per-user tokens (no expiry or rotation policy, no roles, no per-user quotas beyond the rate limit, no SSO) and optional static shared keys. Tokens are created from the command line only; there is no self-service. `/api/health`, `/docs` and `/openapi.json` are public. A browser cannot hold a token more securely than its own storage; the UI keeps it in `sessionStorage`.
 - **Threat-intel providers are untested against the live services.** The request and response shapes follow the providers' published documentation (read on 2026-11-28), and every automated test uses labelled synthetic fixtures and mocked sockets: no live request has ever been made. The URLhaus host-lookup example in its own documentation spells the status field `query_staus`; this code requires `query_status` and reports `unavailable` otherwise, so a mismatch fails closed rather than guessing. DNS lookups are abandoned at the deadline, but a hung system resolver keeps its (daemon) thread until the OS gives up; at most 8 can be stuck at once, after which lookups fail immediately (see `app/intel/fetch.py`). The cache and 30/min limit are per process, and AbuseIPDB's score is turned into "listed" by a threshold of "above 0" (`LISTED_ABOVE`), with the raw numbers always included.
 - **Retrieval quality is only lightly measured.** The threshold (0.70) was calibrated on 22 synthetic queries against the 429-chunk corpus: on-topic top-1 scores were 0.73-0.84, unrelated ones 0.42-0.69, so the margin is thin, and security-adjacent topics the corpus does not contain (TLS pinning, ransomware, SQL injection) score 0.62-0.69 and the "IP address as link host" query pulled an SPF passage at 0.74. Scores are not probabilities. The corpus is four documents, strong on email authentication and ATT&CK phishing techniques and absent on URL structure, WHOIS/DNS and incident-response guidance. The embedding model is the quantized ONNX build (`Qdrant/bge-small-en-v1.5-onnx-Q`) that fastembed serves, not a locally verified copy of the original weights; the Docker image does not bake it in, so the first ingest or search needs internet access.
 - **Rate limits are in-memory and per process** (reset on restart). Clients are identified by the direct connection IP: behind a reverse proxy every user shares the proxy's address unless you configure proxy headers yourself. Limits count requests, not cost: one `/api/investigate` request can name up to 20 indicators, each of which may run several model calls.
-- **Requests are serialized.** One lock guards the graph, held for the whole request, including model calls, so concurrent legacy investigations queue. Agent runs (`/api/submissions`) do not take that lock; they are capped by `AEGIS_AGENT_MAX_CONCURRENT`.
+- **Requests are serialized.** One lock guards all graph access (for every owner), held for the whole request, including model calls, so concurrent legacy investigations queue. Agent runs (`/api/submissions`) do not take that lock; they are capped by `AEGIS_AGENT_MAX_CONCURRENT`.
 - **Body-size limit uses `Content-Length` only.** Chunked requests without that header are not capped by the app; enforce a limit at your proxy.
 - **Fixed relationship vocabulary** (`ALLOWED_RELATIONS` in `backend/app/graph/store.py`).
 - **CI is unproven on GitHub.** The workflow file parses and every step was run locally (`scripts/check.py`: ruff clean, 774 backend tests passed and 1 skipped with 97% line coverage, frontend typecheck, 93 tests and build), but the Actions runners, the service-container health check and Node 24 were not exercised until the first push.

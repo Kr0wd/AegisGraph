@@ -12,15 +12,10 @@ from app.agents.claude import ClaudeClient
 from app.agents.graph import Deps, InvestigationAgent
 from app.agents.llm import LLMClient
 from app.db.users import AuthUser
+from app.graph.persistence import SHARED_OWNER
 from app.graph.store import GraphStore
 from app.intel import build_providers
 from app.rag import FastEmbedder, retrieve_passages
-
-
-def get_graph(request: Request) -> Iterator[GraphStore]:
-    """Shared in-memory graph; one request at a time touches it (networkx is not thread-safe)."""
-    with request.app.state.graph_lock:
-        yield request.app.state.graph
 
 
 @lru_cache
@@ -37,6 +32,19 @@ def get_pool(request: Request) -> ConnectionPool | None:
 def get_optional_user(request: Request) -> AuthUser | None:
     """The identity the auth middleware attached, or None (no auth configured, or a legacy shared key)."""
     return getattr(request.state, "user", None)
+
+
+def get_graph_owner(user: Annotated[AuthUser | None, Depends(get_optional_user)]) -> str:
+    """Whose graph this request may touch. A personal token reaches only its own user's graph. A caller without an
+    identity (a legacy shared API key, or authentication switched off) reaches only the shared graph, the single graph
+    they have always shared; it cannot read or write any user's graph, and no user's token can read the shared one."""
+    return str(user.id) if user is not None else SHARED_OWNER
+
+
+def get_graph(request: Request, owner: Annotated[str, Depends(get_graph_owner)]) -> Iterator[GraphStore]:
+    """The caller's own graph. One request at a time touches graphs (networkx is not thread-safe)."""
+    with request.app.state.graph_lock:
+        yield request.app.state.graphs.for_owner(owner)
 
 
 def get_agent_slots(request: Request) -> threading.BoundedSemaphore:
