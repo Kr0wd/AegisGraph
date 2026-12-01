@@ -40,7 +40,9 @@ export interface InvestigationSummary {
   workflow: string | null;
   kind: string;
   target: string;
+  status?: string; // pending, completed or failed
   severity: Severity | null;
+  verdict?: Verdict | null; // risk-engine verdict; only agent investigations have one
 }
 export interface InvestigationDetail extends InvestigationSummary { status: string; report: InvestigationReport | null }
 

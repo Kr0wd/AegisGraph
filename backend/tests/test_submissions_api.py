@@ -85,7 +85,7 @@ def test_a_run_is_stored_as_the_agent_workflow_and_readable_only_by_its_owner(en
     assert got.status_code == 200 and got.json()["report"]["run_id"] == rep["run_id"]
     assert got.json()["workflow"] == "agent" and got.json()["verdict"] == "unknown"
     listed = env.client.get("/api/investigations", headers=env.h("alice")).json()
-    assert [(i["id"], i["workflow"], i["verdict"]) for i in listed] == [(rep["run_id"], "agent", "unknown")]
+    assert [(i["id"], i["workflow"], i["status"], i["verdict"]) for i in listed] == [(rep["run_id"], "agent", "completed", "unknown")]
 
     assert env.client.get(f"/api/investigations/{rep['run_id']}", headers=env.h("bob")).status_code == 404
     assert env.client.get("/api/investigations", headers=env.h("bob")).json() == []

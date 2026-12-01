@@ -1,4 +1,4 @@
-import type { InvestigationDetail, InvestigationReport, InvestigationSummary, Severity } from "../api/types";
+import type { InvestigationDetail, InvestigationReport, InvestigationSummary, Severity, Verdict } from "../api/types";
 
 /** One row of investigation history. `report` is present once the full report has been fetched or just produced. */
 export interface HistoryEntry {
@@ -7,6 +7,8 @@ export interface HistoryEntry {
   workflow: string;
   target: string;
   severity: Severity | null;
+  status?: string; // from the server list: pending, completed or failed
+  verdict?: Verdict | null; // agent investigations only
   report?: InvestigationReport;
 }
 
@@ -15,6 +17,7 @@ export type ReportEntry = HistoryEntry & { report: InvestigationReport };
 
 export const fromSummary = (s: InvestigationSummary): HistoryEntry => ({
   id: s.id, at: s.at, workflow: s.workflow ?? "report", target: `${s.kind}:${s.target}`, severity: s.severity,
+  ...(s.status ? { status: s.status } : {}), ...(s.verdict ? { verdict: s.verdict } : {}),
 });
 
 export const fromDetail = (d: InvestigationDetail): HistoryEntry => ({

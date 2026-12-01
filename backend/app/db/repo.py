@@ -74,7 +74,7 @@ def list_investigations(conn: psycopg.Connection, user_id: UUID, limit: int = 50
     limit = max(1, min(limit, 100))
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT id, created_at AS at, workflow, kind, target, report #>> '{assessment,severity}' AS severity, "
+            "SELECT id, created_at AS at, workflow, kind, target, status, report #>> '{assessment,severity}' AS severity, "
             "report #>> '{risk,verdict}' AS verdict "
             "FROM investigations WHERE user_id = %s ORDER BY created_at DESC, id DESC LIMIT %s",
             (user_id, limit),

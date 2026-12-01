@@ -7,6 +7,7 @@ import { useHistory } from "./hooks/useHistory";
 import { useInvestigation } from "./hooks/useInvestigation";
 import { useSubmission } from "./hooks/useSubmission";
 import { splitId } from "./lib/graph";
+import type { HistoryEntry } from "./lib/history";
 import { Analyze } from "./pages/Analyze";
 import { Dashboard } from "./pages/Dashboard";
 import { GraphPage } from "./pages/GraphPage";
@@ -56,6 +57,11 @@ export default function App() {
     [investigation],
   );
   const viewGraph = (id: string) => { setFocusId(id); setTab("Graph"); };
+  // Agent investigations open in Analyze (their report has a different shape); legacy ones in Investigate.
+  const openEntry = (e: HistoryEntry) => {
+    if (e.workflow === "agent") { void submission.open(e.id); setTab("Analyze"); }
+    else { void investigation.open(e); setTab("Investigate"); }
+  };
 
   async function addToGraph(id: string) {
     const { type, value } = splitId(id);
@@ -96,7 +102,7 @@ export default function App() {
             graph={graph.state}
             history={history.entries}
             onRefreshGraph={graph.refresh}
-            onOpenEntry={(e) => { void investigation.open(e); setTab("Investigate"); }}
+            onOpenEntry={openEntry}
           />
         )}
         {tab === "Investigate" && (
@@ -124,7 +130,7 @@ export default function App() {
           <History
             graph={graph.state}
             history={history.state}
-            onOpenEntry={(e) => { void investigation.open(e); setTab("Investigate"); }}
+            onOpenEntry={openEntry}
             onRetryHistory={history.refresh}
             onInvestigate={investigate}
             onViewGraph={viewGraph}

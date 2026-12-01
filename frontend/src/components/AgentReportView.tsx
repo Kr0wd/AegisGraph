@@ -1,7 +1,7 @@
 import type { AgentReport, EvidenceKind, Verdict } from "../api/types";
 
 // Wording only: the verdict itself always comes from the backend risk engine. There is deliberately no "safe".
-const VERDICT: Record<Verdict, { label: string; cls: string }> = {
+export const VERDICT: Record<Verdict, { label: string; cls: string }> = {
   reported_malicious: { label: "Reported malicious by threat-intel providers", cls: "sev-high" },
   suspicious: { label: "Reported suspicious", cls: "sev-medium" },
   no_listing_found: { label: "No listing found in the sources checked (not a safety verdict)", cls: "sev-unknown" },

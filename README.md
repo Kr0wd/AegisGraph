@@ -32,6 +32,24 @@ frontend (React + TS + Vite)  --/api-->  FastAPI (backend/app/main.py, api/)
 
 Options considered: a JSON snapshot file (rewrites everything on each change, no crash safety), SQLite, and a server database or graph database (Postgres, Neo4j: a service to run plus a new dependency, and the queries would have to move out of networkx). SQLite is in the standard library, gives atomic durable writes (WAL mode), and slots in under the existing `GraphStore` without changing any query code. The graph still has to fit in memory.
 
+## Investigation agent workflow (Analyze, Proposals, History)
+
+Sign in with a **per-user token** (a shared API key cannot use these features: it has no identity and gets 403).
+
+1. **Analyze** tab: submit a URL, domain, IP or email. `POST /api/submissions` runs the fixed investigation agent
+   synchronously: parse and classify, measurable features, threat-intel lookups (URLhaus, AbuseIPDB), knowledge
+   retrieval, a deterministic risk verdict, an optional AI narrative. The page shows the server's verdict, level, score,
+   confidence, the score contributions, sources that were not checked, evidence grouped by kind (reference knowledge and
+   AI text are labelled *not factual evidence*), the narrative and the recorded gaps. The frontend never computes a verdict,
+   and the wording is "reported by ..."; there is no "safe" verdict.
+2. **Proposals** tab: a `reported_malicious` verdict stores a draft *block recommendation*. The owner approves or rejects it
+   (optional note, 500 characters, confirmation step) and can download the investigation's JSON export.
+   **A decision is only recorded: nothing is blocked, sent or changed, and it is owner approval, not four-eyes approval.**
+3. **History** tab: your saved investigations with status and verdict. Agent runs open in **Analyze**, older ones in
+   **Investigate**. Agent runs need PostgreSQL; without it `POST /api/submissions` answers 503.
+
+The legacy **Investigate** and **Graph** workflows (`POST /api/investigate`, the in-memory graph) are unchanged.
+
 ## Setup and run (local)
 
 Requirements: Python 3.11+ and a current Node.js (developed and tested with Python 3.11.9 and Node 26).
@@ -41,6 +59,8 @@ Requirements: Python 3.11+ and a current Node.js (developed and tested with Pyth
 cd backend
 pip install -r requirements.txt   # runtime only; tests also need requirements-dev.txt
 cp .env.example .env            # optional; see Configuration
+# agent features also need PostgreSQL with pgvector: set AEGIS_POSTGRES_URL, then
+python -m app.db.migrate && python -m app.rag.ingest ingest   # schema, then the knowledge corpus (optional)
 export ANTHROPIC_API_KEY=...    # optional, needed for AI assessments (see Limitations)
 uvicorn app.main:app
 
@@ -126,10 +146,10 @@ Open http://localhost:8080. Compose refuses to start if `POSTGRES_PASSWORD` is u
 |---|---|---|
 | `POSTGRES_PASSWORD` | *(required)* | Password of the bundled PostgreSQL service (user tokens, investigations, audit log) |
 | `AEGIS_API_KEY` | *(empty)* | Optional legacy shared key (see below); empty = per-user tokens only |
-| `ANTHROPIC_API_KEY` | *(empty)* | Enables AI assessments; passed to the backend only |
+| `ANTHROPIC_API_KEY` | *(empty)* | Enables AI assessments and the agent's narrative; passed to the backend only. Empty = the narrative is skipped and recorded as a gap |
 | `AEGIS_PORT` / `AEGIS_BIND` | `8080` / `127.0.0.1` | Host port and interface for the UI |
 | `AEGIS_ENV` | `prod` | Environment label; `prod` makes the backend require a key |
-| `AEGIS_LOG_LEVEL`, `AEGIS_ANTHROPIC_MODEL`, `AEGIS_RATE_LIMIT_PER_MINUTE`, `AEGIS_AI_RATE_LIMIT_PER_MINUTE` | as in Configuration | Passed through to the backend |
+| `AEGIS_LOG_LEVEL`, `AEGIS_ANTHROPIC_MODEL`, `AEGIS_RATE_LIMIT_PER_MINUTE`, `AEGIS_AI_RATE_LIMIT_PER_MINUTE`, `AEGIS_AGENT_MAX_CONCURRENT`, `AEGIS_URLHAUS_KEY`, `AEGIS_ABUSEIPDB_KEY` | as in Configuration | Passed through to the backend |
 
 The frontend sends a strict Content-Security-Policy (`default-src 'self'`, no inline scripts or styles), `nosniff` and `no-referrer`, limits request bodies to 1 MB and allows investigations up to 5 minutes.
 
@@ -144,7 +164,9 @@ Backend settings come from environment variables or `backend/.env` (never commit
 | `AEGIS_DATABASE_PATH` | `aegis.db` | SQLite file for the graph. Empty = memory only (nothing persisted) |
 | `AEGIS_API_KEYS` | *(empty)* | Comma-separated bearer keys, each at least 16 characters (several allow rotation). Empty = auth off |
 | `AEGIS_RATE_LIMIT_PER_MINUTE` | `120` | All `/api` requests per client IP, checked before authentication (0 = off) |
-| `AEGIS_AI_RATE_LIMIT_PER_MINUTE` | `10` | `POST /api/investigate` per API key (per IP if auth is off) (0 = off) |
+| `AEGIS_AI_RATE_LIMIT_PER_MINUTE` | `10` | `POST /api/investigate` and `POST /api/submissions` share this budget, per user token or API key (per IP if auth is off) (0 = off) |
+| `AEGIS_AGENT_MAX_CONCURRENT` | `2` | Agent runs at once per process; more answer 503 with `Retry-After` (not queued) |
+| `AEGIS_POSTGRES_URL` | *(empty)* | PostgreSQL (pgvector) for tokens, investigations, proposals, audit and the knowledge corpus. Required for the agent features |
 | `AEGIS_ANTHROPIC_MODEL` | `claude-opus-5-5` | Model used for assessments |
 | `AEGIS_ANTHROPIC_MAX_TOKENS` | `16000` | Max tokens per model turn |
 | `AEGIS_CORS_ORIGINS` | *(empty)* | Comma-separated explicit origins (`https://app.example.com`). Empty = CORS off. `*` is rejected |
@@ -175,7 +197,7 @@ What this means for you:
 
 ## Knowledge retrieval (RAG)
 
-`backend/app/rag/` retrieves passages from a small, hash-pinned corpus of published security documents. It is a library only: no API endpoint or UI uses it yet, and it is built to be called later as an agent tool.
+`backend/app/rag/` retrieves passages from a small, hash-pinned corpus of published security documents. The investigation agent uses it (`POST /api/submissions`): the query is built from fixed phrases, never from the submitted target, and a missing corpus, embedder or database is recorded as a gap in the report, not a crash. The first query downloads the embedding model (about 67 MB).
 
 **Corpus** (`backend/knowledge/manifest.json`; files in `backend/knowledge/files/`, each verified against its SHA-256 before use):
 
@@ -236,7 +258,8 @@ All endpoints except `/api/health` need `Authorization: Bearer <key>` when keys 
 | `GET /api/indicators/{type}:{value}` | One indicator and its relationships (404 if absent) |
 | `GET /api/graph` | Whole graph (nodes and edges) |
 | `GET /api/health/ready` | Readiness: 503 while a configured PostgreSQL is unreachable (needs auth) |
-| `GET /api/investigations` | Your saved investigations (summaries); needs a user token and PostgreSQL |
+| `POST /api/submissions` | `{target}` (URL, domain, IP or email, max 2048 characters). Runs the investigation agent synchronously (up to about a minute) and returns the stored report: risk, evidence, narrative, draft proposals, gaps. User token only (403 for a shared key); 422 invalid target; 429 AI rate limit; 503 when the concurrent-run cap is reached or PostgreSQL is unavailable |
+| `GET /api/investigations` | Your saved investigations (summaries with `workflow`, `status`, `verdict`); needs a user token and PostgreSQL |
 | `GET /api/investigations/{id}` | One saved investigation with its report; 404 if absent or not yours |
 | `GET /api/proposals`, `GET /api/proposals/{id}` | Your own proposals (`?status=draft\|approved\|rejected`); 404 if absent or not yours |
 | `POST /api/proposals/{id}/decision` | `{decision: approved\|rejected, note?}` (note max 500). Owner only, final: 409 if already decided, 422 if not eligible. **Records a decision only; nothing is blocked or sent** |
@@ -268,14 +291,17 @@ All LLM tests use mocked clients: no API key or network is needed. Tests for the
 
 - **Docker setup: verified on one host.** Verified as described in the Docker section, on one Windows/WSL2 host, including the UI served by the containers in Chrome (dashboard, investigate with valid, invalid and unknown indicators, graph, history, narrow viewport without horizontal overflow, backend-down error state and Retry recovery, no console errors apart from the expected gateway errors). With the backend stopped, nginx answers 504 after 3 s (`proxy_connect_timeout`). Not checked: Linux or macOS hosts, the empty-graph demo-data button in the container, a live AI assessment (no `ANTHROPIC_API_KEY` was set; reports show observed evidence and say the assessment is unavailable), the narrowest phone widths (the browser window would not go below 500 px), and `AEGIS_BIND=0.0.0.0`.
 - **Docker deployment trade-offs.** No TLS (terminate it in front); the backend sees only the nginx container's address, so the per-IP rate limit is one shared budget for all UI users; and it must stay a single backend container.
+- **Agent workflow, what was and was not checked.** The backend suite (pgvector PostgreSQL) and the frontend unit tests cover it, but with the Claude client replaced by a fake. The live Claude path of the agent (narrative, search tool, `fallbacks` beta) has **never been run against the real API**, and neither has any live URLhaus/AbuseIPDB request. The embedding model download and a real knowledge query were not exercised in the Phase 11 tests (the embedder was stubbed to fail, which is reported as a gap). The agent's concurrency cap and rate limit are per process.
+- **Approval executes nothing.** Approving a proposal records who decided and when, in the database and the audit log. AegisGraph has no connector that blocks, reports or shares anything; the export is a file for a human to act on. It is a single-owner decision, not four-eyes approval.
+- **Agent runs are synchronous.** The request stays open for the whole run (the UI has no cancel); a run that crashes mid-way stays `pending` until startup recovery marks it `failed` after an hour. A run's stored report has no graph data (the agent has no graph tools), so the Analyze page links to the Graph tab only when the host is already in the graph.
 - **Live AI integration is unverified.** The Claude adapter has only been exercised with mocks and a fake SDK client; no real API call was ever made. The request shape (including the `server-side-fallback-2026-07-01` beta and `fallbacks="default"`), the prompts and the JSON-reply contract may need adjustment against the live API. If your account or platform rejects the fallback options, remove them in `backend/app/agents/claude.py`.
 - **Persistence is a single-process SQLite file.** The whole graph is also held in memory, so its size is bounded by RAM. Run exactly one backend process: extra workers or instances would each load their own copy and not see each other's writes. There is no encryption at rest, backup, migration tooling (only a schema-version check), or delete/update/retention API: the graph is append-only, and clearing it means deleting the database file. Rows that fail validation on startup are skipped with a logged warning rather than stopping the app.
-- **Graph and investigations are stored separately.** The graph (nodes and edges) is SQLite plus memory as before. Investigation reports are stored in PostgreSQL per user when a user token is used. There is no delete or export endpoint for them yet; the repository can delete, and users are disabled, not deleted: the database refuses to delete a user who still owns tokens or investigations. Reports created before this feature (and any made with the shared key) are not stored. The UI no longer keeps history in the browser.
+- **Graph and investigations are stored separately.** The graph (nodes and edges) is SQLite plus memory as before. Investigation reports are stored in PostgreSQL per user when a user token is used. There is no delete endpoint for them (export exists, see Proposals); the repository can delete, and users are disabled, not deleted: the database refuses to delete a user who still owns tokens or investigations. Reports created before this feature (and any made with the shared key) are not stored. The UI no longer keeps history in the browser.
 - **Authentication:** per-user tokens (no expiry or rotation policy, no roles, no per-user quotas beyond the rate limit, no SSO) and optional static shared keys. Tokens are created from the command line only; there is no self-service. `/api/health`, `/docs` and `/openapi.json` are public. A browser cannot hold a token more securely than its own storage; the UI keeps it in `sessionStorage`.
 - **Threat-intel providers are untested against the live services.** The request and response shapes follow the providers' published documentation (read on 2026-11-28), and every automated test uses labelled synthetic fixtures and mocked sockets: no live request has ever been made. The URLhaus host-lookup example in its own documentation spells the status field `query_staus`; this code requires `query_status` and reports `unavailable` otherwise, so a mismatch fails closed rather than guessing. DNS lookups are abandoned at the deadline, but a hung system resolver keeps its (daemon) thread until the OS gives up; at most 8 can be stuck at once, after which lookups fail immediately (see `app/intel/fetch.py`). The cache and 30/min limit are per process, and AbuseIPDB's score is turned into "listed" by a threshold of "above 0" (`LISTED_ABOVE`), with the raw numbers always included.
 - **Retrieval quality is only lightly measured.** The threshold (0.70) was calibrated on 22 synthetic queries against the 429-chunk corpus: on-topic top-1 scores were 0.73-0.84, unrelated ones 0.42-0.69, so the margin is thin, and security-adjacent topics the corpus does not contain (TLS pinning, ransomware, SQL injection) score 0.62-0.69 and the "IP address as link host" query pulled an SPF passage at 0.74. Scores are not probabilities. The corpus is four documents, strong on email authentication and ATT&CK phishing techniques and absent on URL structure, WHOIS/DNS and incident-response guidance. The embedding model is the quantized ONNX build (`Qdrant/bge-small-en-v1.5-onnx-Q`) that fastembed serves, not a locally verified copy of the original weights; the Docker image does not bake it in, so the first ingest or search needs internet access.
 - **Rate limits are in-memory and per process** (reset on restart). Clients are identified by the direct connection IP: behind a reverse proxy every user shares the proxy's address unless you configure proxy headers yourself. Limits count requests, not cost: one `/api/investigate` request can name up to 20 indicators, each of which may run several model calls.
-- **Requests are serialized.** One lock guards the graph, held for the whole request, including model calls, so concurrent investigations queue.
+- **Requests are serialized.** One lock guards the graph, held for the whole request, including model calls, so concurrent legacy investigations queue. Agent runs (`/api/submissions`) do not take that lock; they are capped by `AEGIS_AGENT_MAX_CONCURRENT`.
 - **Body-size limit uses `Content-Length` only.** Chunked requests without that header are not capped by the app; enforce a limit at your proxy.
 - **Fixed relationship vocabulary** (`ALLOWED_RELATIONS` in `backend/app/graph/store.py`).
 - **Browser testing was manual and limited.** The main workflows (dashboard, demo ingest, investigation, unknown-indicator flow, graph select/hover/drag, history, backend-down recovery, a phone-width layout) were exercised once in Chrome 158 on Windows through the Chrome DevTools MCP tools. There is no automated end-to-end suite, and Edge, Firefox, Safari, the light theme, the API-key proxy path and a real AI assessment (which needs `ANTHROPIC_API_KEY`) were not exercised in a browser. The frontend uses very recent major versions (TypeScript 7, Vite 8, Vitest 5) resolved from npm at install time.

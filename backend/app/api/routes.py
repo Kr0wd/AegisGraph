@@ -131,12 +131,12 @@ class InvestigationSummary(BaseModel):
     workflow: str | None
     kind: str
     target: str
+    status: str  # pending, completed or failed
     severity: str | None
     verdict: str | None = None  # the risk engine's verdict; only agent investigations have one
 
 
 class InvestigationDetail(InvestigationSummary):
-    status: str
     report: dict | None
 
 
