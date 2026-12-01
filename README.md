@@ -298,9 +298,18 @@ Errors are always `{"detail": ...}`; 422 responses never echo the submitted inpu
 ## Tests and checks
 
 ```bash
-cd backend  && pip install -r requirements-dev.txt && python -m pytest -q
+python scripts/check.py     # everything CI runs; starts and removes a disposable pgvector container (needs Docker)
+                            # flags: --backend-only, --frontend-only, --keep-db   (also: make check)
+
+# or by hand
+cd backend  && pip install -r requirements-dev.txt && ruff check . && python -m pytest -q --cov=app
 cd frontend && npm run typecheck && npm test && npm run build
 ```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the same steps on every push and pull request: ruff, the backend suite
+against a pgvector service container with a coverage report (uploaded as the `backend-coverage` artifact), and the
+frontend typecheck, tests and build. There is no coverage threshold yet. `ruff` is pinned in `requirements-dev.txt`
+because its default rule set changes between versions. The workflow has not yet run on GitHub (see Limitations).
 
 All LLM tests use mocked clients: no API key or network is needed. Tests for the database, tokens and history run only when `AEGIS_TEST_POSTGRES_URL` points at a **disposable** database whose name ends in `_test` (see `backend/tests/test_db_audit.py`); otherwise they are skipped.
 
@@ -321,6 +330,7 @@ All LLM tests use mocked clients: no API key or network is needed. Tests for the
 - **Requests are serialized.** One lock guards the graph, held for the whole request, including model calls, so concurrent legacy investigations queue. Agent runs (`/api/submissions`) do not take that lock; they are capped by `AEGIS_AGENT_MAX_CONCURRENT`.
 - **Body-size limit uses `Content-Length` only.** Chunked requests without that header are not capped by the app; enforce a limit at your proxy.
 - **Fixed relationship vocabulary** (`ALLOWED_RELATIONS` in `backend/app/graph/store.py`).
+- **CI is unproven on GitHub.** The workflow file parses and every step was run locally (`scripts/check.py`: ruff clean, 774 backend tests passed and 1 skipped with 97% line coverage, frontend typecheck, 93 tests and build), but the Actions runners, the service-container health check and Node 24 were not exercised until the first push.
 - **Browser testing was manual and limited.** The main workflows (dashboard, demo ingest, investigation, unknown-indicator flow, graph select/hover/drag, history, backend-down recovery, a phone-width layout) were exercised once in Chrome 158 on Windows through the Chrome DevTools MCP tools. There is no automated end-to-end suite, and Edge, Firefox, Safari, the light theme, the API-key proxy path and a real AI assessment (which needs `ANTHROPIC_API_KEY`) were not exercised in a browser. The frontend uses very recent major versions (TypeScript 7, Vite 8, Vitest 5) resolved from npm at install time.
 - **Sample data is synthetic** (documentation-reserved IPs, `.test` domains). Nothing here is live threat intelligence.
 - Logging goes to stdout only; there is no rotation or aggregation.

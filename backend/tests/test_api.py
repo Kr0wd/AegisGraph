@@ -1,7 +1,6 @@
 import json
 from types import SimpleNamespace as NS
 
-import anthropic
 import pytest
 from fastapi.testclient import TestClient
 

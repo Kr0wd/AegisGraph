@@ -22,5 +22,5 @@ def parse_feed(records: list[dict]) -> tuple[list[Indicator], list[dict]]:
 def load_feed(path: str | Path) -> tuple[list[Indicator], list[dict]]:
     data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     if not isinstance(data, list):
-        raise ValueError("feed must be a JSON list")
+        raise ValueError("feed must be a JSON list")  # noqa: TRY004 - ValueError is this loader's documented error type
     return parse_feed(data)

@@ -1,0 +1,7 @@
+# Ruff configuration. The rule set is ruff's own default for the pinned version in requirements-dev.txt;
+# only the two settings below are project-specific.
+line-length = 120  # the codebase's existing width
+
+[lint.flake8-bugbear]
+# FastAPI's dependency-injection idiom (`x: T = Depends(...)`) is not a mutable default.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query"]

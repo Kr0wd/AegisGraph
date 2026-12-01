@@ -1,3 +1,4 @@
+import itertools
 import logging
 
 import networkx as nx
@@ -123,11 +124,11 @@ class GraphStore:
         except nx.NetworkXNoPath:
             return None
         steps = []
-        for a, b in zip(nodes, nodes[1:]):
+        for a, b in itertools.pairwise(nodes):
             if self._g.has_edge(a, b):
-                steps.append((a, sorted(self._g[a][b])[0], b))
+                steps.append((a, min(self._g[a][b]), b))
             else:
-                steps.append((b, sorted(self._g[b][a])[0], a))
+                steps.append((b, min(self._g[b][a]), a))
         return steps
 
     def related(self, key: NodeKey, max_hops: int = 2) -> dict[NodeKey, int]:

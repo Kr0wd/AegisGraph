@@ -19,7 +19,7 @@ VERSION = "features-v1"
 def extract_features(sub: Submission) -> list[EvidenceItem]:
     out: list[EvidenceItem] = []
 
-    def add(name: str, value: bool | int | float | str) -> None:
+    def add(name: str, value: bool | float | str) -> None:
         out.append(EvidenceItem(kind="observation", name=name, value=value, source=SOURCE, version=VERSION))
 
     host = sub.host

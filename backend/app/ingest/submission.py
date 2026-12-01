@@ -37,17 +37,17 @@ Flag = Literal[
 
 _LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _LOCAL = re.compile(r"^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$")
-_NUMERIC_PART = re.compile(r"^(0x[0-9a-f]*|\d+)$", re.I)
+_NUMERIC_PART = re.compile(r"^(0x[0-9a-f]*|\d+)$", re.IGNORECASE)
 _DEFAULT_PORT = {"http": 80, "https": 443}
 _INTERNAL_SUFFIXES = (".localhost", ".local", ".internal", ".localdomain", ".home.arpa", ".lan", ".intranet")
 _METADATA_IPS = {ipaddress.ip_address("169.254.169.254"), ipaddress.ip_address("fd00:ec2::254")}
 _DOTS = str.maketrans({"。": ".", "｡": "."})  # ideographic full stops: IDNA treats them as dots
 
 _REFANG = [  # applied in order
-    (re.compile(r"^hxxp", re.I), "http"),
+    (re.compile(r"^hxxp", re.IGNORECASE), "http"),
     (re.compile(r"\[://\]|\(://\)"), "://"),
-    (re.compile(r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)", re.I), "."),
-    (re.compile(r"\[@\]|\(@\)|\[at\]|\(at\)", re.I), "@"),
+    (re.compile(r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)", re.IGNORECASE), "."),
+    (re.compile(r"\[@\]|\(@\)|\[at\]|\(at\)", re.IGNORECASE), "@"),
     (re.compile(r"\[:\]"), ":"),
 ]
 
@@ -141,7 +141,7 @@ def _legacy_ipv4(host: str) -> ipaddress.IPv4Address | None:
     for p in parts:
         try:
             if p[:2].lower() == "0x":
-                nums.append(int(p[2:], 16))
+                nums.append(int(p[2:], 16))  # noqa: FURB166 - int(p, 16) would accept and reject different inputs
             elif len(p) > 1 and p[0] == "0":
                 nums.append(int(p, 8))
             else:

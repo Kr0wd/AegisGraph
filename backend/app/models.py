@@ -1,6 +1,6 @@
 import ipaddress
 import re
-from typing import Annotated, Literal, Union
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -85,5 +85,5 @@ class ThreatActor(BaseModel):
 
 
 Indicator = Annotated[
-    Union[IPAddress, Domain, FileHash, CVE, ThreatActor], Field(discriminator="type")
+    IPAddress | Domain | FileHash | CVE | ThreatActor, Field(discriminator="type")
 ]

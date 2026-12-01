@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from app.agents.tools import Tool, ToolRegistry
-from app.graph.store import GraphStore, NodeKey
+from app.graph.store import GraphStore
 
 IndicatorType = Literal["ip", "domain", "hash", "cve", "actor"]
 
@@ -32,7 +32,7 @@ def graph_registry(graph: GraphStore) -> ToolRegistry:
         steps = graph.find_path((a.src_type, a.src_value), (a.dst_type, a.dst_value))
         if steps is None:
             return json.dumps(None)
-        return json.dumps([{"source": "%s:%s" % s, "relation": r, "target": "%s:%s" % d} for s, r, d in steps])
+        return json.dumps([{"source": "{}:{}".format(*s), "relation": r, "target": "{}:{}".format(*d)} for s, r, d in steps])
 
     return ToolRegistry([
         Tool("get_neighbors", "List indicators directly linked to an indicator, optionally by relation.", NodeArgs, neighbors),

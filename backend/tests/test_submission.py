@@ -144,8 +144,8 @@ REJECT = [
     "javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "file:///etc/passwd",
     "ftp://example.com/x", "gopher://example.com/", "ssh://example.com",
     # control / format / separator characters, backslashes
-    "http://exa\x00mple.com/", "http://example.com/\r\nHost: evil", "http://exa mple.com", "example​.com",
-    "http://example.com‮/gpj.exe", "http://evil.com\\@good.com/", "http:\\\\evil.com",
+    "http://exa\x00mple.com/", "http://example.com/\r\nHost: evil", "http://exa mple.com", "example\u200b.com",
+    "http://example.com\u202e/gpj.exe", "http://evil.com\\@good.com/", "http:\\\\evil.com",
     # malformed hosts
     "http://", "http:///path", "http://.com", "http://exa_mple.com/", "http://-bad.com/", "http://bad-.com/",
     "http://exa..mple.com/", "example", "example.123", "http://999.1.1.1/", "http://1.2.3.4.5/",
