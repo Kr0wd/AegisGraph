@@ -12,8 +12,9 @@ import { Dashboard } from "./pages/Dashboard";
 import { GraphPage } from "./pages/GraphPage";
 import { History } from "./pages/History";
 import { Investigate } from "./pages/Investigate";
+import { Proposals } from "./pages/Proposals";
 
-const TABS = ["Dashboard", "Investigate", "Analyze", "Graph", "History"] as const;
+const TABS = ["Dashboard", "Investigate", "Analyze", "Proposals", "Graph", "History"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function App() {
@@ -115,6 +116,7 @@ export default function App() {
             onViewGraph={viewGraph}
           />
         )}
+        {tab === "Proposals" && <Proposals />}
         {tab === "Graph" && (
           <GraphPage graph={graph.state} selectedId={focusId} onSelect={setFocusId} onInvestigate={investigate} onRefresh={graph.refresh} />
         )}
