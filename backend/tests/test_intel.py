@@ -496,8 +496,8 @@ def test_urlhaus_url_listed_carries_provider_facts_hash_and_time():
                        "surbl": "not listed"}
     assert r.raw_sha256 == sha256(json.dumps(URL_LISTED).encode()).hexdigest() and r.retrieved_at.tzinfo
     ev = {e.name: e for e in r.to_evidence()}
-    assert ev["listed"].value is True and all(e.kind == "verified_intel" and e.source == "urlhaus" for e in ev.values())
-    assert {"raw_sha256", "retrieved_at"} <= set(ev)
+    assert ev["listed"].value is True and all(e.source == "urlhaus" and (e.kind == "verified_intel" or e.name == "intel_origin") for e in ev.values())
+    assert {"raw_sha256", "retrieved_at"} <= set(ev) and ev["intel_origin"].value == "live" and ev["intel_origin"].kind == "observation"
 
 
 def test_urlhaus_request_shape_and_where_the_key_goes():
@@ -641,7 +641,9 @@ def test_results_are_cached_per_indicator_until_the_ttl_expires():
     p, fake = abuseipdb(j(abuse(87, 12)), clock=lambda: now[0], ttl=60)
     sub = parse_submission("8.8.8.8")
     first = p.lookup(sub)
-    assert p.lookup(sub) is first and len(fake.calls) == 1  # served from memory
+    again = p.lookup(sub)
+    assert (again.origin, again.facts, again.raw_sha256) == ("cached", first.facts, first.raw_sha256) and first.origin == "live"
+    assert len(fake.calls) == 1  # served from memory
     p.lookup(parse_submission("8.8.4.4"))
     assert len(fake.calls) == 2  # a different indicator is a different entry
     now[0] += 61

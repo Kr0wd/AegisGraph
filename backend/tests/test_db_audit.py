@@ -46,7 +46,7 @@ def conn():
 def test_migrate_is_idempotent_and_records_checksums(conn):
     assert migrate(conn) == []
     rows = conn.execute("SELECT version, length(checksum) FROM schema_migrations").fetchall()
-    assert rows == [("001_init", 64), ("002_users", 64), ("003_users_restrict", 64), ("004_knowledge", 64), ("005_proposals", 64), ("006_token_expiry_admin", 64), ("007_idempotency", 64)]
+    assert rows == [("001_init", 64), ("002_users", 64), ("003_users_restrict", 64), ("004_knowledge", 64), ("005_proposals", 64), ("006_token_expiry_admin", 64), ("007_idempotency", 64), ("008_intel_cache", 64)]
     for table in ("investigations", "evidence", "audit_log"):
         assert conn.execute("SELECT to_regclass(%s)", (table,)).fetchone()[0] is not None
 
@@ -65,12 +65,12 @@ def test_unknown_applied_migration_is_rejected(conn, tmp_path):
 def test_failed_migration_leaves_nothing_behind(conn, tmp_path):
     for f in MIGRATIONS_DIR.glob("*.sql"):
         (tmp_path / f.name).write_bytes(f.read_bytes())
-    (tmp_path / "008_bad.sql").write_text("CREATE TABLE half_done (a int);\nSELECT 1/0;")
+    (tmp_path / "009_bad.sql").write_text("CREATE TABLE half_done (a int);\nSELECT 1/0;")
     with pytest.raises(errors.DivisionByZero):
         migrate(conn, tmp_path)
     assert conn.execute("SELECT to_regclass('half_done')").fetchone()[0] is None
     versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
-    assert versions == ["001_init", "002_users", "003_users_restrict", "004_knowledge", "005_proposals", "006_token_expiry_admin", "007_idempotency"]
+    assert versions == ["001_init", "002_users", "003_users_restrict", "004_knowledge", "005_proposals", "006_token_expiry_admin", "007_idempotency", "008_intel_cache"]
 
 
 def test_concurrent_migrations_apply_once():
@@ -84,7 +84,7 @@ def test_concurrent_migrations_apply_once():
     try:
         with ThreadPoolExecutor(4) as ex:
             results = list(ex.map(run, range(4)))
-        assert sorted(v for r in results for v in r) == ["001_init", "002_users", "003_users_restrict", "004_knowledge", "005_proposals", "006_token_expiry_admin", "007_idempotency"]  # each applied exactly once
+        assert sorted(v for r in results for v in r) == ["001_init", "002_users", "003_users_restrict", "004_knowledge", "005_proposals", "006_token_expiry_admin", "007_idempotency", "008_intel_cache"]  # each applied exactly once
     finally:
         with psycopg.connect(URL, autocommit=True) as c:
             c.execute(RESET)

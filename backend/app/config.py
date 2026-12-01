@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -27,6 +28,8 @@ class Settings(BaseSettings):
     token_ttl_days: int = Field(default=90, ge=0)  # lifetime of newly issued or rotated user tokens (0 = never expire)
     run_stale_minutes: int = Field(default=60, ge=5)  # a run still pending after this long is stale (recovered as failed)
     run_recovery_interval_s: int = Field(default=300, ge=0)  # how often stale runs are looked for (0 = at startup only)
+    intel_cache_ttl_s: int = Field(default=3600, ge=0)  # how long a provider answer is reused, in memory and in PostgreSQL (0 = off)
+    intel_mock_url: str = ""  # http://127.0.0.1:PORT of `python -m app.intel.mock_server`: providers use it instead of the real APIs
     agent_max_concurrent: int = Field(default=2, ge=1, le=20)  # simultaneous POST /api/submissions runs (503 when full)
     postgres_url: SecretStr = SecretStr("")  # postgresql://user:pass@host:5432/db ; empty = PostgreSQL not used
     postgres_pool_max: int = Field(default=5, ge=1, le=50)
@@ -40,6 +43,13 @@ class Settings(BaseSettings):
         for o in (x.strip() for x in v.split(",") if x.strip()):
             if not o.startswith(("http://", "https://")) or o.endswith("/") or "*" in o:
                 raise ValueError(f"invalid CORS origin {o!r}: use explicit origins like https://app.example.com")
+        return v
+
+    @field_validator("intel_mock_url")
+    @classmethod
+    def _mock(cls, v: str) -> str:
+        if v and not re.fullmatch(r"http://(127\.0\.0\.1|localhost)(:\d{1,5})?", v):
+            raise ValueError("AEGIS_INTEL_MOCK_URL must be http://127.0.0.1:PORT (the local mock server only)")
         return v
 
     @field_validator("urlhaus_key", "abuseipdb_key")
@@ -62,6 +72,8 @@ class Settings(BaseSettings):
     def _keys(self) -> "Settings":
         if any(len(k) < MIN_KEY_LENGTH for k in self.api_key_list):
             raise ValueError(f"every entry in AEGIS_API_KEYS must be at least {MIN_KEY_LENGTH} characters")
+        if self.env == "prod" and self.intel_mock_url:
+            raise ValueError("AEGIS_INTEL_MOCK_URL is for development and tests: refused when AEGIS_ENV=prod")
         if self.env == "prod" and not self.api_key_list and not self.postgres_url.get_secret_value():
             raise ValueError("AEGIS_API_KEYS must be set when AEGIS_ENV=prod (or AEGIS_POSTGRES_URL for user tokens)")
         return self

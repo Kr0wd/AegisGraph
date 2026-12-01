@@ -34,6 +34,14 @@
             "title": "Proposals",
             "type": "array"
           },
+          "provider_health": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ProviderHealth"
+            },
+            "title": "Provider Health",
+            "type": "array"
+          },
           "risk": {
             "$ref": "#/components/schemas/RiskAssessment"
           },
@@ -873,6 +881,110 @@
           "decision_note"
         ],
         "title": "ProposalOut",
+        "type": "object"
+      },
+      "ProviderHealth": {
+        "description": "One threat-intel provider as this run saw it: how its answer was obtained (live, cached or mock), why there was\nnone, and the process-wide breaker state. Facts about reliability, never about the indicator or the key.",
+        "properties": {
+          "consecutive_failures": {
+            "default": 0,
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "last_failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "mode": {
+            "enum": [
+              "live",
+              "mock"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "cached",
+                  "mock"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "retry_after_s": {
+            "default": 0,
+            "title": "Retry After S",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "closed",
+              "open",
+              "half_open",
+              "unconfigured"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "mode",
+          "state"
+        ],
+        "title": "ProviderHealth",
         "type": "object"
       },
       "Ready": {

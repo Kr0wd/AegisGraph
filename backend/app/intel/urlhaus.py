@@ -17,6 +17,7 @@ class URLhaus(Provider):
     name = "urlhaus"
     version = "v1"
     kinds = frozenset({"url", "domain", "ip"})
+    breaker_threshold, backoff_base_s, backoff_max_s = 3, 30.0, 900.0  # no published limit: open after 3 failures, 30 s to 15 min
 
     def request(self, sub: Submission, key: str) -> Request | None:
         if sub.kind == "url":

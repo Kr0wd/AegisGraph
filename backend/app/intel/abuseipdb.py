@@ -19,6 +19,7 @@ class AbuseIPDB(Provider):
     name = "abuseipdb"
     version = "v2"
     kinds = frozenset({"ip"})
+    breaker_threshold, backoff_base_s, backoff_max_s = 2, 60.0, 3600.0  # a 1,000/day quota: back off sooner and longer (a 429 opens at once)
 
     def request(self, sub: Submission, key: str) -> Request | None:
         query = urlencode({"ipAddress": sub.host, "maxAgeInDays": MAX_AGE_DAYS})

@@ -16,6 +16,7 @@ from app.db.users import AuthUser
 from app.graph.persistence import SHARED_OWNER
 from app.graph.store import GraphStore
 from app.intel import build_providers
+from app.intel.store import PgResultStore
 from app.rag import FastEmbedder, retrieve_passages
 
 
@@ -96,7 +97,7 @@ def get_agent(request: Request) -> InvestigationAgent:
 
             llm = get_llm() if os.environ.get("ANTHROPIC_API_KEY") else None
             app.state.agent = InvestigationAgent(
-                Deps(providers=build_providers(app.state.cfg), knowledge=knowledge, llm=llm), pool,
+                Deps(providers=build_providers(app.state.cfg, PgResultStore(pool)), knowledge=knowledge, llm=llm), pool,
                 timedelta(minutes=app.state.cfg.run_stale_minutes),
             )
         return app.state.agent

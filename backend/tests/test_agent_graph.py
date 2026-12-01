@@ -45,6 +45,10 @@ class FakeProvider:
     def __init__(self, name="urlhaus", status="not_listed", reason=None, boom=None, on_call=None, facts=None):
         self.name, self.status, self.reason, self.boom, self.on_call, self.facts, self.calls = name, status, reason, boom, on_call, facts or {}, 0
 
+    def health(self):
+        return {"provider": self.name, "mode": "live", "state": "closed", "consecutive_failures": 0, "last_failure": None,
+                "retry_after_s": 0, "last_failure_at": None, "last_success_at": None}
+
     def lookup(self, sub):
         self.calls += 1
         if self.on_call:

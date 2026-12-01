@@ -117,7 +117,7 @@ def test_migration_005_is_expand_only_and_keeps_existing_data(raw, tmp_path):
     before = {t: raw.execute(rows.format(t)).fetchall() for t in tables}
     old_checksums = raw.execute("SELECT version, checksum FROM schema_migrations ORDER BY version").fetchall()
 
-    assert migrate(raw) == ["005_proposals", "006_token_expiry_admin", "007_idempotency"]
+    assert migrate(raw) == ["005_proposals", "006_token_expiry_admin", "007_idempotency", "008_intel_cache"]
     assert {t: raw.execute(rows.format(t)).fetchall() for t in tables} == before
     assert raw.execute("SELECT version, checksum FROM schema_migrations ORDER BY version").fetchall()[:4] == old_checksums
     assert raw.execute("SELECT count(*) FROM proposals").fetchone()[0] == 0

@@ -129,6 +129,22 @@ class ProposalDraft(BaseModel):
     id: UUID | None = None  # set once stored (needs a database); decide through app.db.proposals / the API
 
 
+class ProviderHealth(BaseModel):
+    """One threat-intel provider as this run saw it: how its answer was obtained (live, cached or mock), why there was
+    none, and the process-wide breaker state. Facts about reliability, never about the indicator or the key."""
+
+    provider: str
+    mode: Literal["live", "mock"]
+    state: Literal["closed", "open", "half_open", "unconfigured"]
+    origin: Literal["live", "cached", "mock"] | None = None  # this run's answer; None = no answer or not asked
+    reason: str | None = None  # why there was no answer this run
+    consecutive_failures: int = 0
+    last_failure: str | None = None
+    last_failure_at: str | None = None
+    last_success_at: str | None = None
+    retry_after_s: int = 0
+
+
 class AgentReport(BaseModel):
     run_id: UUID
     status: Literal["awaiting_review", "completed"]
@@ -139,6 +155,7 @@ class AgentReport(BaseModel):
     proposals: list[ProposalDraft]
     gaps: list[str]
     tool_calls: list[str]
+    provider_health: list[ProviderHealth] = []  # absent in reports stored before Phase 14a
 
 
 # ---- the LLM boundary ----------------------------------------------------------------------------------------------
@@ -196,6 +213,7 @@ class State(TypedDict, total=False):
     risk: dict
     proposals: list[dict]
     report: dict
+    health: list[dict]
 
 
 def _items(state: State) -> list[EvidenceItem]:
@@ -204,6 +222,15 @@ def _items(state: State) -> list[EvidenceItem]:
 
 def _sub(state: State) -> Submission:
     return Submission.model_validate(state["submission"])
+
+
+def _health(p: Provider, r: IntelResult | None) -> dict:
+    h = p.health()
+    for k in ("last_failure_at", "last_success_at"):
+        h[k] = h[k].isoformat() if h[k] else None
+    h["origin"] = r.origin if r is not None and r.status != "unavailable" else None
+    h["reason"] = r.reason if r is not None else None
+    return h
 
 
 def _unavailable(p: Provider, reason: str) -> list[EvidenceItem]:
@@ -233,6 +260,7 @@ def _report(state: State, status: str) -> dict:
         proposals=state.get("proposals", []),
         gaps=state.get("gaps", []),
         tool_calls=state.get("tool_calls", []),
+        provider_health=state.get("health", []),
     ).model_dump(mode="json")
 
 
@@ -256,7 +284,7 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
 
     def intel(state: State) -> dict:
         sub, out, gaps = _sub(state), [], []
-        covered = False
+        covered, seen = False, {}
         for p in deps.providers:
             if deps.clock() > state["deadline"]:
                 gaps.append("threat intel skipped: time budget exhausted")
@@ -272,12 +300,13 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
                 continue
             for r in results:
                 covered = True
+                seen[r.provider] = r
                 out += [i.model_dump() for i in r.to_evidence()]
                 if r.status == "unavailable":
                     gaps.append(f"{r.provider} unavailable: {r.reason}")
         if not covered and not gaps:
             gaps.append("no threat-intel provider covers this kind of indicator")
-        return {"evidence": out, "gaps": gaps}
+        return {"evidence": out, "gaps": gaps, "health": [_health(p, seen.get(p.name)) for p in deps.providers]}
 
     def knowledge(state: State) -> dict:
         if deps.knowledge is None:

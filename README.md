@@ -213,6 +213,8 @@ Backend settings come from environment variables or `backend/.env` (never commit
 | `AEGIS_MAX_BODY_BYTES` | `1000000` | Max request size, checked from `Content-Length` |
 | `AEGIS_URLHAUS_KEY` | *(empty)* | abuse.ch Auth-Key for URLhaus lookups (free, https://auth.abuse.ch/). Empty = URLhaus reports `unavailable` |
 | `AEGIS_ABUSEIPDB_KEY` | *(empty)* | AbuseIPDB API key for IP lookups (free tier). Empty = AbuseIPDB reports `unavailable` |
+| `AEGIS_INTEL_CACHE_TTL_S` | `3600` | How long a provider answer is reused (memory and PostgreSQL). 0 = no caching |
+| `AEGIS_INTEL_MOCK_URL` | *(empty)* | `http://127.0.0.1:PORT` of the local mock provider server. Development only; refused when `AEGIS_ENV=prod` |
 | `ANTHROPIC_API_KEY` | - | Read directly by the Anthropic SDK; never logged or returned by the API |
 
 Invalid values (a malformed CORS origin, a short API key) stop the app at startup. API keys are held as secrets and never appear in logs or settings dumps.
@@ -234,6 +236,16 @@ What this means for you:
 - `not_listed` means "that provider has no record", **not** "safe". A timeout, error, rate limit, missing key or unexpected response is `unavailable`, never a verdict.
 - Results are cached in memory for an hour (not persisted) and each provider is limited to 30 requests a minute from this process; the provider's own daily quota still applies and returns `unavailable` when exhausted.
 - All outbound traffic goes through one guarded client: fixed provider hostnames only, https with certificate checks, every resolved address must be public and the connection is pinned to the validated address (DNS rebinding), no redirects, one 5 s deadline covering DNS, connect, TLS and the whole response, and a 256 KB cap on everything read (headers included).
+
+### Provider reliability, health and the local mock providers (phase 14a)
+
+- **Cache.** A `listed` / `not_listed` answer is reused for `AEGIS_INTEL_CACHE_TTL_S` seconds (default 3600; 0 = off), in memory and in the PostgreSQL table `intel_cache` (migration 008), so it survives restarts and is shared by workers. Failures are never cached. If the table is unreachable the lookup simply goes to the provider.
+- **Circuit breaker and backoff, per provider.** After consecutive failures (timeout, network or TLS error, 5xx, bad body, 401/403) the provider is not contacted for a backoff that doubles from a base up to a cap, then one probe request is let through; a success closes the circuit. A 429 from the provider opens it at once. URLhaus: opens at 3 failures, 30 s doubling to 15 min. AbuseIPDB (1,000 checks a day): opens at 2, 60 s doubling to 1 h. While open, a lookup answers `unavailable` with reason `circuit_open`, but cached answers are still served. Breaker state is per process and is lost on restart.
+- **Provenance.** Every answer carries an `intel_origin` observation: `live` (the provider just answered), `cached` (our cache; the original `retrieved_at` and response hash are kept) or `mock` (the local mock server). It is an `observation`, never `verified_intel`.
+- **Health in reports.** Agent reports have a `provider_health` list: per provider its mode, breaker state (`closed`, `open`, `half_open`, `unconfigured`), this run's answer origin or the reason there was none, consecutive failures, last failure and its time, last success and retry delay. Reports stored before this phase show an empty list.
+- **Local mock providers** (no keys, no internet): `cd backend && python -m app.intel.mock_server 8099`, then start the backend with `AEGIS_INTEL_MOCK_URL=http://127.0.0.1:8099`. Both providers then use the mock, report `mode: mock` and never read or write the persistent cache. The setting accepts only `http://127.0.0.1[:port]` or `localhost`, and the app refuses to start with it when `AEGIS_ENV=prod`. Outcomes by indicator: URLhaus (URL or host contains) `malware`/`evil` listed, `ratelimit` 429, `servererror` 500, `malformed` bad body, `slow` 8 s (times out); AbuseIPDB by last octet: `.66` listed (score 87), `.99` 429, `.98` 500, `.97` bad body, `.96` slow; anything else not listed. A mock `listed` still scores like a real listing, so use it for demos only.
+- **Fixtures.** `backend/app/intel/fixtures/*.json` are synthetic bodies in the providers' documented shapes (not recorded from the live services). The mock server and the contract tests (`tests/test_intel_reliability.py`) share them.
+- **Limits.** The mock matches the documented shapes, not undocumented provider behaviour. The breaker does not read `Retry-After`. Nothing retries inside one investigation; backoff acts between lookups. The UI does not show provider health yet (it is in the report JSON). Health shows this process only.
 
 ### Data sent to the Anthropic API
 
