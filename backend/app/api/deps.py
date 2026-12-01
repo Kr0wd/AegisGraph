@@ -1,10 +1,12 @@
 import os
+import threading
 from collections.abc import Iterator
 from functools import lru_cache
+from typing import Annotated
 
 import psycopg
-from fastapi import HTTPException, Request
-from psycopg_pool import PoolTimeout
+from fastapi import Depends, HTTPException, Request
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 from app.agents.claude import ClaudeClient
 from app.agents.graph import Deps, InvestigationAgent
@@ -27,17 +29,30 @@ def get_llm() -> LLMClient:
     return ClaudeClient()
 
 
-def require_user(request: Request) -> AuthUser:
+def get_pool(request: Request) -> ConnectionPool | None:
+    """The PostgreSQL pool, or None when AEGIS_POSTGRES_URL is not set."""
+    return request.app.state.pg
+
+
+def get_optional_user(request: Request) -> AuthUser | None:
+    """The identity the auth middleware attached, or None (no auth configured, or a legacy shared key)."""
+    return getattr(request.state, "user", None)
+
+
+def get_agent_slots(request: Request) -> threading.BoundedSemaphore:
+    """The semaphore that caps simultaneous agent runs (AEGIS_AGENT_MAX_CONCURRENT)."""
+    return request.app.state.agent_slots
+
+
+def require_user(user: Annotated[AuthUser | None, Depends(get_optional_user)]) -> AuthUser:
     """The authenticated per-user identity. A legacy shared API key authenticates but has no identity."""
-    user = getattr(request.state, "user", None)
     if user is None:
         raise HTTPException(status_code=403, detail="A per-user API token is required for this endpoint")
     return user
 
 
-def get_conn(request: Request) -> Iterator[psycopg.Connection]:
+def get_conn(pool: Annotated[ConnectionPool | None, Depends(get_pool)]) -> Iterator[psycopg.Connection]:
     """A pooled PostgreSQL connection for one request: committed on success, rolled back on error."""
-    pool = request.app.state.pg
     if pool is None:
         raise HTTPException(status_code=503, detail="Investigation history needs PostgreSQL (AEGIS_POSTGRES_URL)")
     try:

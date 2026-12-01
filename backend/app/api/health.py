@@ -1,8 +1,10 @@
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, Response
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
+from app.api.deps import get_pool
 from app.config import settings
 from app.db.pool import ping
 
@@ -27,9 +29,8 @@ def health() -> Health:
 
 
 @router.get("/health/ready", response_model=Ready)
-def ready(request: Request, response: Response) -> Ready:
+def ready(response: Response, pool: Annotated[ConnectionPool | None, Depends(get_pool)]) -> Ready:
     """Readiness: needs the API key like every other /api route; 503 while a configured database is unreachable."""
-    pool = request.app.state.pg
     if pool is None:
         return Ready(status="ok", postgres="not_configured")
     if ping(pool):

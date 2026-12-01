@@ -12,7 +12,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.agents.llm import LLMError
-from app.api import routes
 from app.api.deps import get_llm
 from app.config import Settings
 from app.db import repo, users
@@ -245,7 +244,7 @@ def test_a_storage_failure_does_not_lose_the_analysis(env, monkeypatch):
     def boom(*a, **k):
         raise psycopg.OperationalError("db went away")
 
-    monkeypatch.setattr(routes.repo, "save_report", boom)
+    monkeypatch.setattr(repo, "save_report", boom)
     r = env.investigate(env.alice[1])
     assert r.status_code == 200 and r.json()["saved_ids"] == [] and r.json()["reports"]
     assert env.conn.execute("SELECT count(*) FROM investigations").fetchone()[0] == 0

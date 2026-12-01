@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.api import health, routes
+from app.api import health, routers
 from app.config import Settings, settings
 from app.db import proposals
 from app.db.pool import make_pool
@@ -114,7 +114,7 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         )
 
     app.include_router(health.router, prefix="/api")
-    app.include_router(routes.router, prefix="/api")
+    app.include_router(routers.router, prefix="/api")
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:

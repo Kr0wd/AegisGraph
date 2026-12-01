@@ -1,0 +1,67 @@
+"""The indicator graph: ingest, indicator lookup and the whole-graph snapshot."""
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from app.api.deps import get_graph
+from app.api.ids import MAX_ID, key_or_422, parse_id
+from app.graph.store import GraphStore, key_of
+from app.ingest.parser import parse_feed
+
+router = APIRouter()
+
+
+class Relationship(BaseModel):
+    source: str = Field(max_length=MAX_ID)
+    relation: str = Field(max_length=64)
+    target: str = Field(max_length=MAX_ID)
+
+
+class IngestRequest(BaseModel):
+    indicators: list[dict] = Field(max_length=1000)
+    relationships: list[Relationship] = Field(default=[], max_length=1000)
+
+
+@router.post("/ingest")
+def ingest(req: IngestRequest, graph: GraphStore = Depends(get_graph)) -> dict:
+    valid, rejected = parse_feed(req.indicators)
+    added = sum(graph.add_node(i) for i in valid)
+
+    rels_added, rels_rejected = 0, []
+    for idx, rel in enumerate(req.relationships):
+        try:
+            rels_added += graph.add_edge(key_of(parse_id(rel.source)), rel.relation, key_of(parse_id(rel.target)))
+        except ValueError as e:  # malformed id, unknown node, or disallowed relationship (GraphError)
+            rels_rejected.append({"index": idx, "error": str(e)})
+    return {
+        "indicators_added": added,
+        "indicators_duplicate": len(valid) - added,
+        "indicators_rejected": rejected,
+        "relationships_added": rels_added,
+        "relationships_rejected": rels_rejected,
+    }
+
+
+@router.get("/indicators/{indicator_id:path}")
+def get_indicator(indicator_id: str, graph: GraphStore = Depends(get_graph)) -> dict:
+    key = key_or_422(indicator_id)
+    node = graph.get_node(key)
+    if node is None:
+        raise HTTPException(status_code=404, detail=f"indicator not found: {key[0]}:{key[1]}")
+    rels = [
+        {"source": f"{s[0]}:{s[1]}", "relation": r, "target": f"{d[0]}:{d[1]}"}
+        for s, r, d in graph.edges()
+        if key in (s, d)
+    ]
+    return {"id": f"{key[0]}:{key[1]}", "indicator": node.model_dump(), "relationships": rels}
+
+
+@router.get("/graph")
+def get_graph_snapshot(graph: GraphStore = Depends(get_graph)) -> dict:
+    """Whole graph: indicator details as nodes, relationships as edges (all ids are '<type>:<value>')."""
+    return {
+        "nodes": [{"id": f"{n.type}:{n.value}", **n.model_dump()} for n in graph.nodes()],
+        "edges": [
+            {"source": f"{s[0]}:{s[1]}", "relation": r, "target": f"{d[0]}:{d[1]}"} for s, r, d in graph.edges()
+        ],
+    }
