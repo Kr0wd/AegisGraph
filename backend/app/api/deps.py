@@ -1,6 +1,7 @@
 import os
 import threading
 from collections.abc import Iterator
+from datetime import timedelta
 from functools import lru_cache
 from typing import Annotated
 
@@ -95,6 +96,7 @@ def get_agent(request: Request) -> InvestigationAgent:
 
             llm = get_llm() if os.environ.get("ANTHROPIC_API_KEY") else None
             app.state.agent = InvestigationAgent(
-                Deps(providers=build_providers(app.state.cfg), knowledge=knowledge, llm=llm), pool
+                Deps(providers=build_providers(app.state.cfg), knowledge=knowledge, llm=llm), pool,
+                timedelta(minutes=app.state.cfg.run_stale_minutes),
             )
         return app.state.agent

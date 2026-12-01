@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = Field(default=120, ge=0)  # all /api requests, per client IP (0 = off)
     ai_rate_limit_per_minute: int = Field(default=10, ge=0)  # POST /api/investigate, per API key (or IP) (0 = off)
     token_ttl_days: int = Field(default=90, ge=0)  # lifetime of newly issued or rotated user tokens (0 = never expire)
+    run_stale_minutes: int = Field(default=60, ge=5)  # a run still pending after this long is stale (recovered as failed)
+    run_recovery_interval_s: int = Field(default=300, ge=0)  # how often stale runs are looked for (0 = at startup only)
     agent_max_concurrent: int = Field(default=2, ge=1, le=20)  # simultaneous POST /api/submissions runs (503 when full)
     postgres_url: SecretStr = SecretStr("")  # postgresql://user:pass@host:5432/db ; empty = PostgreSQL not used
     postgres_pool_max: int = Field(default=5, ge=1, le=50)

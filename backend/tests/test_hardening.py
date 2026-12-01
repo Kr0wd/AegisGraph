@@ -81,7 +81,7 @@ def test_security_headers_and_server_generated_request_id():
 def test_oversized_body_rejected_with_413():
     c = make(max_body_bytes=200)
     r = c.post("/api/ingest", json={"indicators": [{"type": "ip", "value": "1.1.1.1"}] * 50})
-    assert r.status_code == 413 and r.json() == {"detail": "Request body too large"} and "x-request-id" in r.headers
+    assert r.status_code == 413 and r.json()["detail"] == "Request body too large" and "x-request-id" in r.headers
     assert c.post("/api/ingest", json={"indicators": []}).status_code == 200
 
 
@@ -132,7 +132,7 @@ def test_unhandled_error_is_logged_with_traceback_but_not_returned(caplog):
 
     caplog.set_level(logging.ERROR, logger="aegis")
     r = TestClient(app, raise_server_exceptions=False).get("/boom")
-    assert r.status_code == 500 and r.json() == {"detail": "Internal server error"}
+    assert r.status_code == 500 and r.json()["detail"] == "Internal server error"
     assert "sk-ant" not in r.text and "Traceback" not in r.text and r.headers["x-request-id"] != "-"
     rec = next(r for r in caplog.records if r.getMessage() == "unhandled error")
     assert rec.exc_info and rec.fields["path"] == "/boom"

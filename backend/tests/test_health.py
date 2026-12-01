@@ -24,4 +24,4 @@ def test_unhandled_error_returns_500_json():
 
     r = client.get("/_boom")
     assert r.status_code == 500
-    assert r.json() == {"detail": "Internal server error"}
+    assert r.json()["detail"] == "Internal server error"

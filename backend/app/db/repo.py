@@ -36,14 +36,37 @@ def _bounded_json(obj: object, limit: int, what: str) -> Jsonb:
 
 def create_investigation(
     conn: psycopg.Connection, sub: Submission, actor: str | None = None, user_id: UUID | None = None,
-    workflow: str | None = None,
-) -> UUID:
+    workflow: str | None = None, idempotency_key: str | None = None,
+) -> UUID | None:
+    """Create a pending investigation. With an `idempotency_key`, None means this user already has a live or finished
+    run under that key (nothing is created); a failed run does not hold its key."""
     row = conn.execute(
-        "INSERT INTO investigations (kind, host, host_class, target, actor, user_id, workflow) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
-        (sub.kind, sub.host, sub.host_class, target_for(sub), actor, user_id, workflow),
+        "INSERT INTO investigations (kind, host, host_class, target, actor, user_id, workflow, idempotency_key) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+        "ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key IS NOT NULL AND status <> 'failed' DO NOTHING "
+        "RETURNING id",
+        (sub.kind, sub.host, sub.host_class, target_for(sub), actor, user_id, workflow, idempotency_key),
     ).fetchone()
-    return row[0]
+    return row[0] if row else None
+
+
+def find_by_key(conn: psycopg.Connection, user_id: UUID, key: str) -> dict | None:
+    """The user's live or finished run under `key`, with its age in seconds, or None."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT id, target, status, report, extract(epoch FROM now() - created_at) AS age_s FROM investigations "
+            "WHERE user_id = %s AND idempotency_key = %s AND status <> 'failed'", (user_id, key),
+        ).fetchone()
+
+
+def get_run_status(conn: psycopg.Connection, run_id: UUID, user_id: UUID, stale_after_s: float) -> dict | None:
+    """Status of one of the user's runs (someone else's looks missing). `stale`: still pending past the timeout."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT id, status, workflow, target, created_at, completed_at, "
+            "(status = 'pending' AND created_at < now() - make_interval(secs => %s)) AS stale "
+            "FROM investigations WHERE id = %s AND user_id = %s", (stale_after_s, run_id, user_id),
+        ).fetchone()
 
 
 INDICATOR_KINDS = ("ip", "domain", "hash", "cve", "actor")

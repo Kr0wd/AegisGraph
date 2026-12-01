@@ -1041,6 +1041,66 @@
         "title": "RiskAssessment",
         "type": "object"
       },
+      "RunStatus": {
+        "properties": {
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "workflow": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "workflow",
+          "target",
+          "created_at",
+          "completed_at",
+          "stale"
+        ],
+        "title": "RunStatus",
+        "type": "object"
+      },
       "SubmissionRequest": {
         "properties": {
           "target": {
@@ -1630,10 +1690,70 @@
         "summary": "Decide Proposal"
       }
     },
+    "/api/runs/{run_id}": {
+      "get": {
+        "description": "Where one of the caller's runs stands (a lighter read than the report). Someone else's run looks missing.",
+        "operationId": "get_run_status_api_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Status"
+      }
+    },
     "/api/submissions": {
       "post": {
-        "description": "Run the investigation agent synchronously for the authenticated user and return its stored report. The same\nreport is later readable (owner only) at GET /investigations/{run_id}. A busy server answers 503, never queues.",
+        "description": "Run the investigation agent synchronously for the authenticated user and return its stored report. The same\nreport is later readable (owner only) at GET /investigations/{run_id}. A busy server answers 503, never queues.\nWith an Idempotency-Key header a repeat of the same request returns the finished report (or 409 while the first\nrun is still going) instead of starting a second investigation.",
         "operationId": "submit_api_submissions_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9._:-]{8,128}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {

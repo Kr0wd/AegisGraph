@@ -141,7 +141,7 @@ def test_unexpected_error_is_generic_500(api):
     seed(api)
     app.dependency_overrides[get_llm] = lambda: Boom()
     r = api.post("/api/investigate", json={"indicators": [IP]})
-    assert r.status_code == 500 and r.json() == {"detail": "Internal server error"}
+    assert r.status_code == 500 and r.json()["detail"] == "Internal server error"
     assert "sk-ant" not in r.text
 
 

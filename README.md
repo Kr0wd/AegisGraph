@@ -117,6 +117,26 @@ python -m app.db.users revoke <token-id>        # stop one token; the user's oth
 
 Rotation, revocation and issue are written to the audit log by token id, never by token value.
 
+### Investigation runs: idempotency, status, recovery
+
+`POST /api/submissions` stays **synchronous**: one request runs the agent (about a minute, bounded by its own tool, turn and
+time budgets) and returns the report, and a busy server answers `503` rather than queueing. That is still the right
+shape here (one process, a handful of concurrent runs, no worker infrastructure to operate); the failure it used to have,
+a lost response leaving the caller unsure whether to resubmit, is covered by the three features below. A queue would
+change the API and add a service, so it was not justified.
+
+- **Idempotency.** Send `Idempotency-Key: <8-128 chars of A-Z a-z 0-9 . _ : ->` (the UI does this, one key per target until it succeeds).
+  A repeat with the same key returns the finished report (same `run_id`), or `409` with `Retry-After` while the first run is
+  still going. The same key with a different target is `422`. A run that failed releases its key, so a retry runs again.
+  Keys are per user. Without the header every request is a new run, as before.
+- **Status.** `GET /api/runs/<run_id>` returns `status` (`pending`, `completed`, `failed`), `workflow`, `target`, timestamps and
+  `stale` (still pending past the timeout). It is owner-only: someone else's run is `404`, a shared key `403`.
+- **Stale runs.** A run pending longer than `AEGIS_RUN_STALE_MINUTES` (default 60, minimum 5; keep it well above the agent's time
+  budget) was lost with its process. It is marked failed (audited as `agent.recover`) at startup, every
+  `AEGIS_RUN_RECOVERY_INTERVAL_S` seconds (default 300, `0` = startup only), and when a request reuses its key.
+- **Error ids.** Every JSON error carries `request_id` (also the `X-Request-ID` header, and in the server log). A failed run's
+  `500` also names the run, `Investigation failed (run <id>)`; the cause stays in the server log. The UI appends `(request <id>)`.
+
 **Admin role.** `POST /api/ingest` (feeding the graph) needs a user with the admin role: `403` for other user tokens.
 Reads stay open to every user. Callers without an identity (a legacy shared key, or authentication off) keep their
 existing access to the shared graph. The role is granted only by an operator with `python -m app.db.users admin <name>`;

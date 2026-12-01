@@ -185,7 +185,7 @@ def test_last_used_is_recorded_but_throttled(env):
 def test_missing_or_bad_credentials_are_401(env, headers):
     for path in ("/api/investigations", f"/api/investigations/{uuid.uuid4()}", "/api/graph"):
         r = env.client.get(path, headers=headers)
-        assert r.status_code == 401 and r.json() == {"detail": "Invalid or missing API key"}
+        assert r.status_code == 401 and r.json()["detail"] == "Invalid or missing API key"
     assert env.client.get("/api/health").status_code == 200  # liveness stays public
 
 
@@ -279,8 +279,8 @@ def test_someone_elses_investigation_is_indistinguishable_from_a_missing_one(env
     a_id = env.investigate(env.alice[1]).json()["saved_ids"][0]
     theirs = env.client.get(f"/api/investigations/{a_id}", headers=bearer(env.bob[1]))
     missing = env.client.get(f"/api/investigations/{uuid.uuid4()}", headers=bearer(env.bob[1]))
-    assert (theirs.status_code, theirs.json()) == (missing.status_code, missing.json())
-    assert missing.status_code == 404 and missing.json() == {"detail": "Investigation not found"}
+    assert (theirs.status_code, theirs.json()["detail"]) == (missing.status_code, missing.json()["detail"])
+    assert missing.status_code == 404 and missing.json()["detail"] == "Investigation not found"
 
 
 @needs_db
@@ -370,7 +370,7 @@ def test_database_outage_during_login_is_503_not_401():
     app = create_app(settings(postgres_url="postgresql://u:pw@127.0.0.1:1/db", postgres_timeout_s=1))
     with TestClient(app, raise_server_exceptions=False) as c:
         r = c.get("/api/graph", headers=bearer("aeg_" + "A" * 43))
-        assert r.status_code == 503 and r.json() == {"detail": "Authentication service unavailable"}
+        assert r.status_code == 503 and r.json()["detail"] == "Authentication service unavailable"
         assert "pw" not in r.text
         assert c.get("/api/graph", headers=bearer("junk")).status_code == 401  # junk never reaches the database
 

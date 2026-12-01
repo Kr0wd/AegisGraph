@@ -9,16 +9,20 @@ export class ApiError extends Error {
   }
 }
 
-async function readDetail(res: Response): Promise<string | null> {
+/** The server's error text and the request id it logged (body, else the X-Request-ID header), for support. */
+async function readError(res: Response): Promise<{ detail: string | null; id: string | null }> {
+  let detail: string | null = null;
+  let id = res.headers.get("X-Request-ID");
   try {
     const body = await res.json();
     const d = body?.detail;
-    if (typeof d === "string") return d;
-    if (Array.isArray(d)) return d.map((x) => x?.msg ?? "invalid request").join("; ");
+    if (typeof d === "string") detail = d;
+    else if (Array.isArray(d)) detail = d.map((x) => x?.msg ?? "invalid request").join("; ");
+    if (typeof body?.request_id === "string") id = body.request_id;
   } catch {
     /* non-JSON error body */
   }
-  return null;
+  return { detail, id };
 }
 
 // The personal API token lives in sessionStorage: gone when the tab closes, never written to localStorage.
@@ -45,6 +49,7 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(init?.headers as Record<string, string> | undefined),
   };
   try {
     res = await fetch(`/api${path}`, { ...init, headers });
@@ -53,10 +58,10 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
   }
   if (res.status === 401) onUnauthorized?.();
   if (!res.ok) {
-    const detail = await readDetail(res);
+    const { detail, id } = await readError(res);
     // A proxy answers 502/503/504 when the backend itself is down; a backend 503 carries its own reason.
     if (detail === null && [502, 503, 504].includes(res.status)) throw new ApiError(`Cannot reach the API (gateway error ${res.status}). Is the backend running?`, res.status);
-    throw new ApiError(detail ?? `Request failed (${res.status})`, res.status);
+    throw new ApiError(`${detail ?? `Request failed (${res.status})`}${id ? ` (request ${id})` : ""}`, res.status);
   }
   return res;
 }
@@ -77,7 +82,11 @@ export const api = {
   investigations: () => request<InvestigationSummary[]>("/investigations"),
   investigation: (id: string) => request<InvestigationDetail>(`/investigations/${encodeURIComponent(id)}`),
   /** Run the investigation agent (synchronous, can take a minute). Needs a personal token: a shared key gets 403. */
-  submit: (target: string) => request<AgentReport>("/submissions", post({ target })),
+  submit: (target: string, idempotencyKey?: string) =>
+    request<AgentReport>("/submissions", {
+      ...post({ target }),
+      ...(idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : {}),
+    }),
   /** A stored agent investigation (owner only); its `report` is an AgentReport. */
   submission: (id: string) => request<AgentInvestigationDetail>(`/investigations/${encodeURIComponent(id)}`),
   proposals: (status?: ProposalStatus) =>

@@ -36,6 +36,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Annotated, Any, Literal, TypedDict
 from uuid import UUID, uuid4
 
@@ -81,6 +82,18 @@ class Deps:
     llm: LLMClient | None = None
     budget: Budget = field(default_factory=Budget)
     clock: Callable[[], float] = time.monotonic
+
+
+class RunInProgress(Exception):
+    """The idempotency key belongs to a run that has not finished yet."""
+
+    def __init__(self, run_id: UUID) -> None:
+        super().__init__(str(run_id))
+        self.run_id = run_id
+
+
+class KeyReused(Exception):
+    """The idempotency key was already used for a different target."""
 
 
 class RunNotFound(Exception):
@@ -389,19 +402,40 @@ class InvestigationAgent:
     """Runs investigations for a user. With a `pool` (anything with psycopg_pool's `.connection()`), each run is
     stored as an investigation and audited; without one nothing is persisted (graph tests, scripts)."""
 
-    def __init__(self, deps: Deps, pool: Any | None = None) -> None:
+    def __init__(self, deps: Deps, pool: Any | None = None, stale_after: timedelta = proposals.STALE_AFTER) -> None:
         self._saver = InMemorySaver()
         self._graph = build_graph(deps, self._saver)
         self._pool = pool
+        self._stale_after = stale_after
 
-    def start(self, raw: str, user: AuthUser) -> AgentReport:
-        """Analyse one submission. Raises SubmissionError for invalid input (nothing is created or stored)."""
+    def start(self, raw: str, user: AuthUser, idempotency_key: str | None = None) -> AgentReport:
+        """Analyse one submission. Raises SubmissionError for invalid input (nothing is created or stored).
+        With an `idempotency_key` a repeat returns the finished report instead of a second run, or raises RunInProgress
+        (the first is still running) or KeyReused (a different target). A run pending past the stale timeout is failed
+        first, so a lost run never blocks its key."""
         sub = parse_submission(raw)
-        run_id = uuid4()
+        run_id: UUID | None = uuid4()
         if self._pool:
-            with self._pool.connection() as conn, conn.transaction():  # fail closed: no audit row, no run
-                run_id = repo.create_investigation(conn, sub, user.name, user.id, workflow="agent")
-                repo.append_audit(conn, user.name, "agent.start", run_id, inputs=repo.inputs_for(sub))
+            for _ in range(2):
+                with self._pool.connection() as conn, conn.transaction():  # fail closed: no audit row, no run
+                    run_id = repo.create_investigation(conn, sub, user.name, user.id, "agent", idempotency_key)
+                    if run_id is not None:
+                        repo.append_audit(conn, user.name, "agent.start", run_id, inputs=repo.inputs_for(sub))
+                        break
+                    held = repo.find_by_key(conn, user.id, idempotency_key)
+                    if held is None:  # it failed in the meantime and released the key: try once more
+                        continue
+                    if held["target"] != repo.target_for(sub):
+                        raise KeyReused
+                    if held["status"] == "completed":
+                        return AgentReport.model_validate(held["report"])
+                    if held["age_s"] <= self._stale_after.total_seconds():
+                        raise RunInProgress(held["id"])
+                    repo.fail_investigation(conn, held["id"])  # lost run: free its key, then start afresh
+                    repo.append_audit(conn, proposals.SYSTEM_ACTOR, "agent.recover", held["id"],
+                                      details={"reason": "stale", "workflow": "agent"})
+            if run_id is None:
+                raise RuntimeError("could not claim the idempotency key")
         state: State = {"run_id": str(run_id), "user_id": str(user.id), "submission": sub.model_dump(mode="json")}
         return self._advance(run_id, user, state)
 
@@ -422,7 +456,8 @@ class InvestigationAgent:
         try:
             self._graph.invoke(payload, cfg)
         except Exception as e:
-            log.warning("agent run failed: %s", type(e).__name__)
+            log.warning("agent run failed: %s", type(e).__name__, extra={"fields": {"run_id": str(run_id)}})
+            e.run_id = run_id  # lets the API name the run in its error
             self._saver.delete_thread(str(run_id))
             if self._pool:
                 with self._pool.connection() as conn, conn.transaction():

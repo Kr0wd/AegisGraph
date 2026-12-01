@@ -1,14 +1,17 @@
+import json
 import logging
 import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import health, routers
 from app.config import Settings, settings
@@ -28,6 +31,10 @@ def _headers(request: Request) -> dict[str, str]:
     return {"X-Request-ID": getattr(request.state, "request_id", "-")}
 
 
+def _ids(request: Request) -> dict[str, str]:
+    return {"request_id": getattr(request.state, "request_id", "-")}
+
+
 def _lookup(pool, token: str):
     if not well_formed(token):
         return None  # do not spend a database connection on junk
@@ -35,9 +42,16 @@ def _lookup(pool, token: str):
         return authenticate_token(conn, token)
 
 
-def _recover_in_background(pool) -> None:
-    """Once the database answers, mark investigations stuck 'pending' for over an hour as failed (idempotent, safe with
-    several workers). In a thread so a database that is still starting never delays or fails app startup."""
+def _with_request_id(response: JSONResponse, request_id: str) -> JSONResponse:
+    """The same JSON error response plus the request id, so a user can quote it and an operator can find the log line."""
+    body = json.loads(response.body)
+    headers = {k: v for k, v in response.headers.items() if k.lower() not in ("content-length", "content-type")}
+    return JSONResponse(status_code=response.status_code, content={**body, "request_id": request_id}, headers=headers)
+
+
+def _recover_in_background(pool, stale_after: timedelta, interval_s: int, stop: threading.Event) -> None:
+    """Once the database answers, mark investigations stuck 'pending' past the stale timeout as failed, now and every interval
+    (idempotent, safe with several workers). In a thread so a database that is still starting never delays or fails app startup."""
 
     def run() -> None:
         try:
@@ -45,18 +59,24 @@ def _recover_in_background(pool) -> None:
         except Exception as e:  # noqa: BLE001 - the pool keeps retrying; recovery just runs at the next start
             log.warning("stale-run recovery skipped: %s", type(e).__name__)
             return
-        proposals.recover_stale(pool)
+        while True:
+            proposals.recover_stale(pool, stale_after)
+            if not interval_s or stop.wait(interval_s):
+                return
 
     threading.Thread(target=run, name="aegis-recover", daemon=True).start()
 
 
 def create_app(cfg: Settings = settings) -> FastAPI:
+    stop = threading.Event()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if app.state.pg:
             app.state.pg.open(wait=False)
-            _recover_in_background(app.state.pg)
+            _recover_in_background(app.state.pg, timedelta(minutes=cfg.run_stale_minutes), cfg.run_recovery_interval_s, stop)
         yield
+        stop.set()
         if app.state.pg:
             app.state.pg.close(timeout=2)
         app.state.graphs.close()
@@ -88,9 +108,10 @@ def create_app(cfg: Settings = settings) -> FastAPI:
         start = time.perf_counter()
         length = request.headers.get("content-length", "")
         if length.isdigit() and int(length) > cfg.max_body_bytes:
-            response = JSONResponse(status_code=413, content={"detail": "Request body too large"})
+            response = _with_request_id(JSONResponse(status_code=413, content={"detail": "Request body too large"}),
+                                        request.state.request_id)
         elif (denied := await run_in_threadpool(protection.check, request)) is not None:
-            response = denied
+            response = _with_request_id(denied, request.state.request_id)
         else:
             response = await call_next(request)
         response.headers.update(_headers(request))
@@ -124,7 +145,12 @@ def create_app(cfg: Settings = settings) -> FastAPI:
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # Report where and why, but never echo the submitted input back.
         detail = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]
-        return JSONResponse(status_code=422, content={"detail": detail}, headers=_headers(request))
+        return JSONResponse(status_code=422, content={"detail": detail, **_ids(request)}, headers=_headers(request))
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        headers = {**(exc.headers or {}), **_headers(request)}
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, **_ids(request)}, headers=headers)
 
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception) -> JSONResponse:
@@ -133,7 +159,8 @@ def create_app(cfg: Settings = settings) -> FastAPI:
             exc_info=exc,
             extra={"fields": {"request_id": getattr(request.state, "request_id", "-"), "path": request.url.path}},
         )
-        return JSONResponse(status_code=500, content={"detail": "Internal server error"}, headers=_headers(request))
+        return JSONResponse(status_code=500, content={"detail": "Internal server error", **_ids(request)},
+                            headers=_headers(request))
 
     return app
 

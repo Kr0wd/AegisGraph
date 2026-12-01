@@ -115,7 +115,7 @@ class SlowAgent:
     def __init__(self):
         self.entered, self.release = threading.Event(), threading.Event()
 
-    def start(self, raw, user):
+    def start(self, raw, user, idempotency_key=None):
         self.entered.set()
         assert self.release.wait(10)
         raise RuntimeError("boom")  # a failing run must still free its slot

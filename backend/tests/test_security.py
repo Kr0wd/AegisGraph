@@ -58,7 +58,7 @@ def test_protected_endpoints_reject_missing_or_bad_credentials(headers):
                          ("post", "/api/ingest"), ("post", "/api/investigate")]:
         r = getattr(c, method)(path, headers=headers)
         assert r.status_code == 401, (method, path)
-        assert r.json() == {"detail": "Invalid or missing API key"} and r.headers["www-authenticate"] == "Bearer"
+        assert r.json()["detail"] == "Invalid or missing API key" and r.headers["www-authenticate"] == "Bearer"
 
 
 def test_valid_keys_are_accepted_including_rotation():
