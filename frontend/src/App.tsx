@@ -5,13 +5,15 @@ import { TokenForm } from "./components/TokenForm";
 import { useGraph } from "./hooks/useGraph";
 import { useHistory } from "./hooks/useHistory";
 import { useInvestigation } from "./hooks/useInvestigation";
+import { useSubmission } from "./hooks/useSubmission";
 import { splitId } from "./lib/graph";
+import { Analyze } from "./pages/Analyze";
 import { Dashboard } from "./pages/Dashboard";
 import { GraphPage } from "./pages/GraphPage";
 import { History } from "./pages/History";
 import { Investigate } from "./pages/Investigate";
 
-const TABS = ["Dashboard", "Investigate", "Graph", "History"] as const;
+const TABS = ["Dashboard", "Investigate", "Analyze", "Graph", "History"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function App() {
@@ -23,6 +25,7 @@ export default function App() {
   const graph = useGraph();
   const history = useHistory();
   const investigation = useInvestigation(history.refresh);
+  const submission = useSubmission(history.refresh);
 
   useEffect(() => {
     // Any 401 means "no token or a bad one": ask for a token. `rejected` is true when one had been sent.
@@ -101,6 +104,14 @@ export default function App() {
             onRun={investigate}
             onAddToGraph={addToGraph}
             onSelectNode={viewGraph}
+            onViewGraph={viewGraph}
+          />
+        )}
+        {tab === "Analyze" && (
+          <Analyze
+            state={submission.state}
+            nodes={graph.state.status === "ready" ? graph.state.data.nodes : []}
+            onSubmit={(t) => void submission.submit(t)}
             onViewGraph={viewGraph}
           />
         )}
