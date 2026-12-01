@@ -179,7 +179,7 @@ Invalid values (a malformed CORS origin, a short API key) stop the app at startu
 
 ### External data sharing (threat-intelligence providers)
 
-`backend/app/intel/` can ask two third-party services about an indicator. It is a library only: no API endpoint or UI calls it yet. Each provider is off until you set its key, and a provider without a key answers `unavailable`.
+`backend/app/intel/` can ask two third-party services about an indicator. The investigation agent calls it (`POST /api/submissions`). Each provider is off until you set its key, and a provider without a key answers `unavailable`.
 
 | Provider | Receives | Does not receive | Notes |
 |---|---|---|---|
@@ -194,6 +194,23 @@ What this means for you:
 - `not_listed` means "that provider has no record", **not** "safe". A timeout, error, rate limit, missing key or unexpected response is `unavailable`, never a verdict.
 - Results are cached in memory for an hour (not persisted) and each provider is limited to 30 requests a minute from this process; the provider's own daily quota still applies and returns `unavailable` when exhausted.
 - All outbound traffic goes through one guarded client: fixed provider hostnames only, https with certificate checks, every resolved address must be public and the connection is pinned to the validated address (DNS rebinding), no redirects, one 5 s deadline covering DNS, connect, TLS and the whole response, and a 256 KB cap on everything read (headers included).
+
+### Data sent to the Anthropic API
+
+Nothing is sent unless `ANTHROPIC_API_KEY` is set. Requests go through the official `anthropic` SDK
+(`backend/app/agents/claude.py`, `beta.messages.create`) with the model from `AEGIS_ANTHROPIC_MODEL`, the
+`server-side-fallback-2026-07-01` beta and `fallbacks="default"`. The key stays in the backend process. What each
+workflow sends (read from `agents/graph.py`, `agents/investigate.py` and `agents/loop.py`):
+
+| Workflow | Sent in the request | Not sent |
+|---|---|---|
+| **Agent**, `POST /api/submissions` (one request per model turn, at most 4 turns) | A fixed system prompt; one JSON message with the indicator's **kind, host class and flags** (not its value); the full risk assessment (score, level, verdict, confidence, summary, contributions, unchecked sources); up to 60 evidence items (id, kind, name, value, source, version); and the list of gaps. Evidence includes measured features (lengths, counts, entropy, flags and, for a non-IP host, its **last label** such as the top-level domain), what URLhaus and AbuseIPDB reported (listed flag, URLhaus status/threat text and blacklist names cut to 64 characters, AbuseIPDB score and report count, a response hash, a timestamp), unavailability reasons, and public corpus passages. If the model calls `search_knowledge`, the returned corpus passages (public documents) are sent back in the next turn | The submitted URL, domain, IP address or email (the target value is never put in the prompt), the user's name or token, API keys, the audit log |
+| **Legacy**, `POST /api/investigate` (up to 6 turns) | A fixed system prompt, a one-line task, and the **observed graph data as JSON**: the indicator id (for example `ip:203.0.113.7`), the node's stored attributes, related indicators within `max_hops` (type, value, hops) and the relationships among them. If the model calls `get_neighbors` or `find_path`, the graph results are sent back. **This includes the indicator values in your graph** | User identity, tokens, keys |
+
+The reply is parsed as JSON; the agent ignores any verdict or action the model adds. This section describes what the
+code sends; it does not describe how Anthropic stores or uses data, which is governed by Anthropic's own terms and
+your account settings, and has not been reviewed here. Do not set `ANTHROPIC_API_KEY` if your indicators or graph data
+may not leave your network. A live request has never been made against the real API (see Limitations).
 
 ## Knowledge retrieval (RAG)
 
@@ -307,3 +324,54 @@ All LLM tests use mocked clients: no API key or network is needed. Tests for the
 - **Browser testing was manual and limited.** The main workflows (dashboard, demo ingest, investigation, unknown-indicator flow, graph select/hover/drag, history, backend-down recovery, a phone-width layout) were exercised once in Chrome 158 on Windows through the Chrome DevTools MCP tools. There is no automated end-to-end suite, and Edge, Firefox, Safari, the light theme, the API-key proxy path and a real AI assessment (which needs `ANTHROPIC_API_KEY`) were not exercised in a browser. The frontend uses very recent major versions (TypeScript 7, Vite 8, Vitest 5) resolved from npm at install time.
 - **Sample data is synthetic** (documentation-reserved IPs, `.test` domains). Nothing here is live threat intelligence.
 - Logging goes to stdout only; there is no rotation or aggregation.
+
+## License and third-party notices
+
+AegisGraph's own code is released under the [MIT License](LICENSE), copyright (c) 2026 Rahul K J. Report
+vulnerabilities as described in [SECURITY.md](SECURITY.md). The MIT licence covers this repository's code, **not** the
+third-party material below. [NOTICE](NOTICE) reproduces the notice that MITRE's terms require. Everything here was
+checked on 2026-12-01 from installed package metadata, the corpus files and the licence pages named below. **It is not
+a legal review.**
+
+**Verified requirements**
+
+- **MITRE ATT&CK** (`backend/knowledge/files/attack-phishing-subset.json`, a 17-technique subset of the Enterprise
+  STIX data): the [Terms of Use](https://attack.mitre.org/resources/legal-and-branding/terms-of-use/) grant a
+  non-exclusive, royalty-free licence for research, development and commercial use, provided any copy reproduces
+  MITRE's copyright designation **and the licence**. The data file carries MITRE's copyright statement but not the
+  licence text, so the licence and the designation are reproduced in `NOTICE`. Keep `NOTICE` with any copy of the file.
+- **IETF RFCs 6376, 7208 and 7489** (`backend/knowledge/files/*.txt`): each file keeps its own copyright notice and
+  legal-provisions pointer; keep them. TLP 5 (the version the manifest cites) allows copying and distributing
+  unmodified documents with their legends. See the first open question below about which TLP version applies.
+- **Python dependencies** (73 resolved from `requirements.txt`): mostly MIT, BSD and Apache-2.0. `psycopg`,
+  `psycopg-binary` and `psycopg-pool` are **LGPL-3.0**, and `certifi`, `orjson` and `tqdm` carry **MPL-2.0**
+  components. They are used unmodified as installed libraries and are not vendored or redistributed by this repository,
+  so no notice obligation arises from the source alone; **if you publish container images or bundles that include
+  them**, include their licence texts (and any Apache-2.0 `NOTICE` files) and keep the LGPL libraries replaceable.
+- **Frontend:** `react` and `react-dom` are MIT. The unscoped top-level packages in `node_modules` are MIT, Apache-2.0,
+  BSD-2/3-Clause, ISC, MPL-2.0 or BlueOak-1.0.0; scoped packages and the full transitive closure were not checked.
+
+**Unresolved (nothing below is answered here)**
+
+1. **Which IETF Trust Legal Provisions apply to the three RFCs.** The manifest cites TLP 5, but TLP 5 says it applies
+   to IETF documents published *after* its effective date (25 March 2015), and earlier documents stay under the policy
+   in effect when they were published. The files date from September 2011 (RFC 6376), April 2014 (RFC 7208) and March
+   2015 (RFC 7489; the day was not checked). The applicable earlier terms for redistributing unmodified copies were
+   not read. Also not re-verified: that the RFC files are byte-identical to the published texts (the manifest pins
+   their SHA-256 but records no upstream hash for them).
+2. **Whether the ATT&CK subset may be distributed in this reduced form** (the Terms of Use do not mention subsets;
+   `NOTICE` records the reduction) and whether `manifest.json`'s `license` wording should quote the "reproduce the
+   licence" condition.
+3. **`py-rust-stemmers`** (a fastembed dependency) has no licence in its package metadata; confirm upstream.
+4. **Embedding model:** `BAAI/bge-small-en-v1.5` is recorded in the code as MIT, but the quantized ONNX build that
+   fastembed downloads at first use (`Qdrant/bge-small-en-v1.5-onnx-Q`) was not checked; it is downloaded, not
+   redistributed here.
+5. **Threat-intelligence and AI services:** the terms of URLhaus (abuse.ch), AbuseIPDB and Anthropic were not reviewed,
+   including whether they allow storing and exporting their responses in this tool's investigation records, or
+   commercial use.
+6. **Docker base images** (`pgvector/pgvector`, `nginx`, `python`) were not licence-reviewed, and no licence bundle
+   (for example a generated third-party notices file) is produced for dependencies.
+7. **Copyright holder** is recorded as Rahul K J on the owner's confirmation; contributions from anyone else (none are
+   in the Git history) would need a contribution policy.
+
+Bundled sample data is synthetic and created for this project.

@@ -1,0 +1,47 @@
+AegisGraph
+Copyright (c) 2026 Rahul K J. The code in this repository is licensed under the MIT License (see LICENSE).
+
+The MIT License does not cover the third-party material listed below. This file reproduces the notices that its
+licence requires. It is not a legal review; see "License and third-party notices" in README.md for open questions.
+
+--------------------------------------------------------------------------------
+MITRE ATT&CK®
+--------------------------------------------------------------------------------
+
+Included in: backend/knowledge/files/attack-phishing-subset.json
+This file is a subset of the MITRE ATT&CK Enterprise STIX data (version recorded in backend/knowledge/manifest.json),
+reduced to the copyright statement and 17 listed techniques. Source:
+https://github.com/mitre-attack/attack-stix-data
+
+MITRE's copyright statement, as carried in the data file:
+
+    Copyright 2015-2026, The MITRE Corporation. MITRE ATT&CK and ATT&CK are registered trademarks of The MITRE
+    Corporation.
+
+MITRE's Terms of Use (https://attack.mitre.org/resources/legal-and-branding/terms-of-use/, read on 2026-12-01)
+require that any copy reproduce MITRE's copyright designation and this license. The license text reads:
+
+    The MITRE Corporation (MITRE) hereby grants you a non-exclusive, royalty-free license to use ATT&CK® for
+    research, development, and commercial purposes. Any copy you make for such purposes is authorized provided that
+    you reproduce MITRE's copyright designation and this license in any such copy.
+
+    "© 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE
+    Corporation."
+
+    ALL DOCUMENTS AND THE INFORMATION CONTAINED THEREIN ARE PROVIDED ON AN "AS IS" BASIS AND THE CONTRIBUTOR, THE
+    ORGANIZATION HE/SHE REPRESENTS OR IS SPONSORED BY (IF ANY), THE MITRE CORPORATION, ITS BOARD OF TRUSTEES,
+    OFFICERS, AGENTS, AND EMPLOYEES, DISCLAIM ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY
+    WARRANTY THAT THE USE OF THE INFORMATION THEREIN WILL NOT INFRINGE ANY RIGHTS OR ANY IMPLIED WARRANTIES OF
+    MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+
+AegisGraph is not endorsed by or affiliated with The MITRE Corporation.
+
+--------------------------------------------------------------------------------
+IETF RFCs (reference only)
+--------------------------------------------------------------------------------
+
+Included in: backend/knowledge/files/rfc6376.txt, rfc7208.txt and rfc7489.txt (RFC 6376 and RFC 7208 are IETF
+Standards Track documents, RFC 7489 is an Independent Submission). Each file contains its own "Copyright Notice"
+(Copyright (c) IETF Trust and the persons identified as the document authors. All rights reserved.) and a pointer to
+the IETF Trust's Legal Provisions in effect on its date of publication. Those notices must stay with the files.
+Which version of the Legal Provisions governs each RFC is an open question (see README.md).
