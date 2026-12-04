@@ -6,6 +6,29 @@ graph data** visibly separate from **AI-generated conclusions**.
 
 > Status: working prototype. Read [Limitations](#limitations) before relying on it. All bundled sample data is synthetic.
 
+## At a glance
+
+**Problem:** an LLM asked "is this IOC malicious?" will answer confidently from thin evidence. AegisGraph makes the evidence, the verdict and the AI narrative three separate, auditable things.
+
+```mermaid
+flowchart LR
+    A[IOC Ingest] --> B[Dedupe / Freshness]
+    B --> C[(PostgreSQL + pgvector RAG)]
+    C --> D[Deterministic Risk Engine]
+    D --> E[LangGraph Synthesis]
+```
+
+### Key AI Engineering decisions
+
+| Decision | Why |
+|---|---|
+| One database: PostgreSQL + pgvector | Vectors, users, audit log and runs share transactions; no second service to sync |
+| Evidence dedupe, freshness label, 60-item prompt cap | Identical claims count once, stale intel is flagged, prompt size and cost are bounded and the truncation is reported |
+| Deterministic risk anchor (`risk-v1`) | The verdict comes from rules over evidence; the LLM only explains it, and a contradicting narrative is flagged |
+| Token rotation and expiry | Per-user bearer tokens are hashed, expire, and rotate atomically (old token dies as the new one is issued) |
+
+New to the code? See [docs/STUDY_GUIDE.md](docs/STUDY_GUIDE.md).
+
 ## Architecture
 
 ```
