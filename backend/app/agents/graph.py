@@ -34,9 +34,10 @@ import logging
 import operator
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, TypedDict
 from uuid import UUID, uuid4
 
@@ -50,7 +51,7 @@ from app.agents.loop import run_agent
 from app.agents.tools import Tool, ToolRegistry
 from app.db import proposals, repo
 from app.db.users import AuthUser
-from app.evidence import EvidenceItem
+from app.evidence import FRESH_FOR, EvidenceItem, EvidenceSummary, Freshness, dedupe, freshness
 from app.features import extract_features
 from app.ingest.submission import Submission, parse_submission
 from app.intel import lookup_all
@@ -66,6 +67,7 @@ VERSION = "agent-v1"
 SOURCE = "aegis.agent"
 Topic = Literal[tuple(TOPICS)]  # type: ignore[valid-type]  # the kinds and flags the corpus can be asked about
 MAX_PROMPT_EVIDENCE = 60
+_PROMPT_FIELDS = {"kind", "name", "value", "source", "version"}
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,7 @@ class RunNotFound(Exception):
 class CitedEvidence(BaseModel):
     id: str  # E1, E2, ... in collection order; the only ids the narrative may cite
     item: EvidenceItem
+    freshness: Freshness = "undated"  # judged when the report was built, from observed_at else retrieved_at
 
 
 class Narrative(BaseModel):
@@ -156,6 +159,7 @@ class AgentReport(BaseModel):
     gaps: list[str]
     tool_calls: list[str]
     provider_health: list[ProviderHealth] = []  # absent in reports stored before Phase 14a
+    evidence_summary: EvidenceSummary | None = None  # absent in reports stored before Phase 14c
 
 
 # ---- the LLM boundary ----------------------------------------------------------------------------------------------
@@ -166,7 +170,7 @@ SYSTEM = (
     "verified_intel = a named provider reported it; observation = we measured it; knowledge = reference text that "
     "says nothing about this particular indicator. A deterministic risk_assessment is provided: restate it, never "
     "change or contradict it, never call anything safe, benign, harmless or legitimate, never call anything "
-    "malicious beyond it, and do not recommend actions. If evidence is thin or a source was unavailable, say so. You may call search_knowledge to read reference passages on a topic. Reply with ONLY a "
+    "malicious beyond it, and do not recommend actions. If evidence is thin or a source was unavailable, say so; say so too when items are marked stale (old) or evidence_omitted is above 0 (you were not shown everything). You may call search_knowledge to read reference passages on a topic. Reply with ONLY a "
     'JSON object: {"summary": str, "rationale": str, "cited_evidence": ["E1", ...]} citing the evidence ids '
     "that support what you wrote."
 )
@@ -214,10 +218,11 @@ class State(TypedDict, total=False):
     proposals: list[dict]
     report: dict
     health: list[dict]
+    prompt_omitted: int  # evidence items left out of the AI prompt by MAX_PROMPT_EVIDENCE
 
 
 def _items(state: State) -> list[EvidenceItem]:
-    return [EvidenceItem.model_validate(e) for e in state.get("evidence", [])]
+    return dedupe(state.get("evidence", [])).items  # identical claims collapse to one id; every consumer sees the same list
 
 
 def _sub(state: State) -> Submission:
@@ -250,17 +255,36 @@ def _contradicts(n: Narrative, verdict: str) -> bool:
 
 def _report(state: State, status: str) -> dict:
     sub = _sub(state)
+    raw = state.get("evidence", [])
+    d = dedupe(raw)
+    now = datetime.now(UTC)
+    fresh = [freshness(i, now) for i in d.items]
+    omitted = state.get("prompt_omitted", 0)
+    gaps = list(state.get("gaps", []))
+    if d.malformed:
+        gaps.append(f"{d.malformed} malformed evidence item(s) dropped")
+    if omitted:
+        gaps.append(f"evidence truncated for the AI prompt: {MAX_PROMPT_EVIDENCE} of {MAX_PROMPT_EVIDENCE + omitted} "
+                    f"items shown, {omitted} omitted")
+    stale = sum(1 for i, f in zip(d.items, fresh, strict=True) if f == "stale" and i.kind == "verified_intel")
+    if stale:
+        gaps.append(f"{stale} verified-intel item(s) are older than {FRESH_FOR.days} days")
     return AgentReport(
         run_id=state["run_id"],
         status=status,
         risk=state["risk"],
         submission={"kind": sub.kind, "target": repo.target_for(sub), "host_class": sub.host_class, "flags": list(sub.flags)},
-        evidence=[CitedEvidence(id=f"E{i}", item=e) for i, e in enumerate(_items(state), 1)],
+        evidence=[CitedEvidence(id=f"E{n}", item=e, freshness=f) for n, (e, f) in enumerate(zip(d.items, fresh, strict=True), 1)],
         narrative=state.get("narrative"),
         proposals=state.get("proposals", []),
-        gaps=state.get("gaps", []),
+        gaps=gaps,
         tool_calls=state.get("tool_calls", []),
         provider_health=state.get("health", []),
+        evidence_summary=EvidenceSummary(
+            collected=len(raw), unique=len(d.items), duplicates_merged=d.duplicates, malformed_dropped=d.malformed,
+            by_kind=dict(Counter(i.kind for i in d.items)), fresh=fresh.count("fresh"), stale=fresh.count("stale"),
+            undated=fresh.count("undated"), prompt_limit=MAX_PROMPT_EVIDENCE, prompt_omitted=omitted, truncated=bool(omitted),
+        ),
     ).model_dump(mode="json")
 
 
@@ -278,7 +302,7 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
 
     def features(state: State) -> dict:
         try:
-            return {"evidence": [i.model_dump() for i in extract_features(_sub(state))]}
+            return {"evidence": [i.model_dump(mode="json") for i in extract_features(_sub(state))]}
         except Exception as e:  # noqa: BLE001 - a failing step is a recorded gap, never a crash
             return {"gaps": [f"static features failed: {type(e).__name__}"]}
 
@@ -289,19 +313,19 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
             if deps.clock() > state["deadline"]:
                 gaps.append("threat intel skipped: time budget exhausted")
                 for q in deps.providers[deps.providers.index(p) :]:  # a source we did not ask is "not checked"
-                    out += [i.model_dump() for i in _unavailable(q, "time_budget") if sub.kind in q.kinds]
+                    out += [i.model_dump(mode="json") for i in _unavailable(q, "time_budget") if sub.kind in q.kinds]
                 break
             try:
                 results = lookup_all([p], sub)  # applies the provider's own kind filter
             except Exception as e:  # noqa: BLE001 - a failing step is a recorded gap, never a crash
                 gaps.append(f"{p.name} failed: {type(e).__name__}")
-                out += [i.model_dump() for i in _unavailable(p, "error")]
+                out += [i.model_dump(mode="json") for i in _unavailable(p, "error")]
                 covered = True
                 continue
             for r in results:
                 covered = True
                 seen[r.provider] = r
-                out += [i.model_dump() for i in r.to_evidence()]
+                out += [i.model_dump(mode="json") for i in r.to_evidence()]
                 if r.status == "unavailable":
                     gaps.append(f"{r.provider} unavailable: {r.reason}")
         if not covered and not gaps:
@@ -317,7 +341,7 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
             return {"gaps": [f"knowledge retrieval failed: {type(e).__name__}"]}
         if not passages:
             return {"gaps": ["no knowledge passage above the relevance threshold"]}
-        return {"evidence": [passage_evidence(p).model_dump() for p in passages]}
+        return {"evidence": [passage_evidence(p).model_dump(mode="json") for p in passages]}
 
     def risk(state: State) -> dict:
         # Deterministic and from evidence only: the model has not run yet and never sees a way to change this.
@@ -334,7 +358,9 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
         sub, known = _sub(state), _items(state)
         new: list[EvidenceItem] = []
         used: list[str] = []
-        ids = {(e.name, e.source): f"E{i}" for i, e in enumerate(known, 1)}
+        ids = {e.fingerprint: f"E{i}" for i, e in enumerate(known, 1)}
+        shown, omitted = known[:MAX_PROMPT_EVIDENCE], max(0, len(known) - MAX_PROMPT_EVIDENCE)
+        now = datetime.now(UTC)
 
         def search(a: SearchArgs) -> str:
             if len(used) >= deps.budget.max_tool_calls:
@@ -347,10 +373,10 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
             out = []
             for p in passages:
                 item = passage_evidence(p)
-                if (item.name, item.source) not in ids:
+                if item.fingerprint not in ids:
                     new.append(item)
-                    ids[(item.name, item.source)] = f"E{len(known) + len(new)}"
-                out.append({"id": ids[(item.name, item.source)], "source": item.source, "text": item.value})
+                    ids[item.fingerprint] = f"E{len(known) + len(new)}"
+                out.append({"id": ids[item.fingerprint], "source": item.source, "text": item.value})
             return json.dumps(out)
 
         tools = [Tool("search_knowledge", "Read reference passages about one fixed topic.", SearchArgs, search)]
@@ -358,13 +384,17 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
         prompt = json.dumps({
             "indicator": {"kind": sub.kind, "host_class": sub.host_class, "flags": list(sub.flags)},
             "risk_assessment": state["risk"],
-            "evidence": [{"id": f"E{i}", **e.model_dump()} for i, e in enumerate(known[:MAX_PROMPT_EVIDENCE], 1)],
+            # Provenance fields (excerpts especially) stay out of the prompt: they are untrusted raw text.
+            "evidence": [{"id": f"E{i}", **e.model_dump(include=_PROMPT_FIELDS), "freshness": freshness(e, now)}
+                         for i, e in enumerate(shown, 1)],
+            "evidence_omitted": omitted,  # items beyond the prompt limit that you were NOT shown
             "unavailable_or_missing": state.get("gaps", []),
         })
         llm = _Deadline(deps.llm, lambda: deps.clock() > state["deadline"])
         result = run_agent(llm, registry, prompt, system=SYSTEM, max_iterations=deps.budget.max_llm_turns)
 
-        update: dict[str, Any] = {"tool_calls": used, "evidence": [i.model_dump() for i in new], "gaps": []}
+        update: dict[str, Any] = {"tool_calls": used, "evidence": [i.model_dump(mode="json") for i in new], "gaps": [],
+                                  "prompt_omitted": omitted}
         failed = sum(1 for _, _, is_error in result.tool_calls if is_error)
         if failed:
             update["gaps"].append(f"{failed} tool call(s) failed or exceeded the budget")
@@ -377,7 +407,7 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
             update["gaps"].append(f"AI narrative unusable: {type(e).__name__}")
             return update
 
-        valid = {f"E{i}" for i in range(1, len(known) + len(new) + 1)}
+        valid = {f"E{i}" for i in [*range(1, len(shown) + 1), *range(len(known) + 1, len(known) + len(new) + 1)]}
         unknown = [c for c in narrative.cited_evidence if c not in valid]
         if unknown:
             update["gaps"].append(f"dropped citations to unknown evidence: {len(unknown)}")
@@ -391,14 +421,14 @@ def build_graph(deps: Deps, checkpointer: InMemorySaver):
         update["narrative"] = narrative.model_dump()
         update["evidence"].append(  # stored beside the facts but tagged so it is never counted as one
             EvidenceItem(kind="llm_inference", name="narrative_summary", value=narrative.summary, source=SOURCE,
-                         version=VERSION).model_dump()
+                         version=VERSION).model_dump(mode="json")
         )
         return update
 
     def propose(state: State) -> dict:
         # Only a computed reported_malicious verdict (provider reports) drafts a block; suspicious and unknown never do.
         r = state["risk"]
-        if r["verdict"] != "reported_malicious":
+        if r["verdict"] != "reported_malicious" or _sub(state).host_class != "public":  # a proposal targets a public host
             return {"proposals": []}
         ids = list(dict.fromkeys(i for c in r["contributions"] for i in c["evidence_ids"]))
         return {"proposals": [ProposalDraft(action="block_recommendation", target=_sub(state).host, evidence_ids=ids).model_dump()]}

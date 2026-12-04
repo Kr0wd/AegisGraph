@@ -3,6 +3,7 @@ import type { AgentReport, GraphNode } from "../api/types";
 import { AgentReportView } from "../components/AgentReportView";
 import { StateMessage } from "../components/StateMessage";
 import type { SubmissionState } from "../hooks/useSubmission";
+import { SUBMISSION_HINT, checkSubmission } from "../lib/submission";
 
 interface Props {
   state: SubmissionState;
@@ -24,16 +25,24 @@ export function existingGraphNode(report: AgentReport, nodes: GraphNode[]): stri
 
 export function Analyze({ state, nodes, onSubmit, onViewGraph }: Props) {
   const [text, setText] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const busy = state.status === "loading";
   return (
     <div className="stack">
-      <form className="card form" noValidate onSubmit={(e) => { e.preventDefault(); if (text.trim()) onSubmit(text.trim()); }}>
-        <label htmlFor="analyze-target">URL, domain, IP address or email</label>
+      <form className="card form" noValidate onSubmit={(e) => {
+        e.preventDefault();
+        const c = checkSubmission(text);
+        setError(c.ok ? null : c.error);
+        if (c.ok) onSubmit(text.trim());
+      }}>
+        <label htmlFor="analyze-target">{SUBMISSION_HINT}</label>
         <div className="form-row">
           <input id="analyze-target" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" spellCheck={false}
-            placeholder="https://login-update.demo.test/path" />
+            placeholder="https://login-update.demo.test/path"
+            aria-invalid={error ? true : undefined} aria-describedby={error ? "analyze-error" : undefined} />
           <button type="submit" disabled={busy || !text.trim()}>{busy ? "Analyzing…" : "Analyze"}</button>
         </div>
+        {error && <p id="analyze-error" className="error-text" role="alert">{error}</p>}
       </form>
       {state.status === "idle" && (
         <StateMessage kind="empty" title="Nothing analyzed yet">

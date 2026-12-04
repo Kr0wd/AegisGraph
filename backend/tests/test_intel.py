@@ -523,7 +523,7 @@ def test_urlhaus_no_results_is_not_listed_and_never_called_safe():
     assert r.status == "not_listed" and r.facts == {}
     ev = r.to_evidence()
     assert {e.name: e.value for e in ev}["listed"] is False
-    assert "safe" not in json.dumps([e.model_dump() for e in ev]).lower()
+    assert "safe" not in json.dumps([e.model_dump(mode="json") for e in ev]).lower()
 
 
 def test_urlhaus_ipv6_is_not_sent():
@@ -631,7 +631,7 @@ def test_the_key_never_appears_in_results_evidence_or_logs(caplog):
     p, _ = urlhaus(j(URL_LISTED), FetchError("timeout"), (401, b""), (200, b"junk"))
     out = [p.lookup(parse_submission(f"http://example.com/{i}")) for i in range(4)]
     for r in out:
-        assert KEY not in repr(r) and KEY not in json.dumps([e.model_dump() for e in r.to_evidence()])
+        assert KEY not in repr(r) and KEY not in json.dumps([e.model_dump(mode="json") for e in r.to_evidence()])
     assert KEY not in repr(p) and KEY not in caplog.text and KEY not in repr(p._key)
 
 

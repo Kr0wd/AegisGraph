@@ -35,13 +35,14 @@ class PgResultStore:
         ):
             return None  # not something we wrote: a miss, not a result
         return IntelResult(provider, str(d["version"]), d["status"], facts=facts, raw_sha256=d.get("raw_sha256"),
+                           raw_excerpt=d.get("raw_excerpt") if isinstance(d.get("raw_excerpt"), str) else None,
                            retrieved_at=datetime.fromisoformat(d["retrieved_at"]), origin="cached")
 
     def put(self, cache_id: str, result: IntelResult, ttl_s: float) -> None:
         if result.status == "unavailable" or result.origin == "mock":
             return
         doc = {"version": result.version, "status": result.status, "facts": result.facts,
-               "raw_sha256": result.raw_sha256, "retrieved_at": result.retrieved_at.isoformat()}
+               "raw_sha256": result.raw_sha256, "raw_excerpt": result.raw_excerpt, "retrieved_at": result.retrieved_at.isoformat()}
         with self._pool.connection(timeout=2) as conn, conn.transaction():
             conn.execute(
                 "INSERT INTO intel_cache (provider, cache_key, result, expires_at) "

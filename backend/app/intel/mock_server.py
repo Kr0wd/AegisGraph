@@ -4,6 +4,7 @@ fixtures in app/intel/fixtures, says nothing about any real indicator, and binds
     python -m app.intel.mock_server [port]        # default 8099; then set AEGIS_INTEL_MOCK_URL=http://127.0.0.1:8099
 
 Behaviour is chosen by the indicator, so every outcome can be reproduced from the UI or curl:
+    URLhaus  (file hash starting dead -> listed; anything else not listed)
     URLhaus  (host or URL contains)   malware / evil -> listed;  ratelimit -> 429;  servererror -> 500;
                                       malformed -> unexpected body;  slow -> answers after 8 s (client times out)
     AbuseIPDB (last octet of the IP)  66 -> listed (score 87);  99 -> 429;  98 -> 500;  97 -> malformed;  96 -> slow
@@ -32,6 +33,8 @@ def _fixture(name: str) -> bytes:
 
 def _urlhaus(value: str) -> tuple[int, bytes]:
     v = value.lower()
+    if v.startswith("dead"):  # a hash: listed
+        return 200, _fixture("urlhaus_payload_listed.json")
     if "ratelimit" in v:
         return 429, b""
     if "servererror" in v:
@@ -72,6 +75,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(401, b"")
         if self.path in ("/v1/url/", "/v1/host/"):
             return self._reply(*_urlhaus((form.get("url") or form.get("host") or [""])[0]))
+        if self.path == "/v1/payload/":
+            return self._reply(*_urlhaus((form.get("md5_hash") or form.get("sha256_hash") or [""])[0]))
         self._reply(404, b"")
 
     def do_GET(self) -> None:

@@ -36,7 +36,7 @@ Options considered: a JSON snapshot file (rewrites everything on each change, no
 
 Sign in with a **per-user token** (a shared API key cannot use these features: it has no identity and gets 403).
 
-1. **Analyze** tab: submit a URL, domain, IP or email. `POST /api/submissions` runs the fixed investigation agent
+1. **Analyze** tab: submit a URL, domain, IP, email, file hash, CVE ID or `actor:NAME` (see "Submission kinds"). `POST /api/submissions` runs the fixed investigation agent
    synchronously: parse and classify, measurable features, threat-intel lookups (URLhaus, AbuseIPDB), knowledge
    retrieval, a deterministic risk verdict, an optional AI narrative. The page shows the server's verdict, level, score,
    confidence, the score contributions, sources that were not checked, evidence grouped by kind (reference knowledge and
@@ -226,6 +226,7 @@ Invalid values (a malformed CORS origin, a short API key) stop the app at startu
 | Provider | Receives | Does not receive | Notes |
 |---|---|---|---|
 | **abuse.ch URLhaus** (`urlhaus-api.abuse.ch`) | the normalized public URL (path and query included, credentials and fragment removed), or the public domain / IPv4 address | emails, IPv6 addresses, private/internal hosts | Malware-distribution listings only. Free; Auth-Key required |
+| **abuse.ch URLhaus**, file hashes (MD5, SHA-256) | the hash only (`POST /v1/payload/`) | SHA-1 hashes, CVE IDs, actor names | The payload endpoint is implemented from the provider's documentation (read 2026-12-01) and has not been run against the live service |
 | **AbuseIPDB** (`api.abuseipdb.com`) | the public IP address | everything else (URLs, domains, emails, private IPs) | Free tier: 1,000 checks a day |
 
 What this means for you:
@@ -246,6 +247,51 @@ What this means for you:
 - **Local mock providers** (no keys, no internet): `cd backend && python -m app.intel.mock_server 8099`, then start the backend with `AEGIS_INTEL_MOCK_URL=http://127.0.0.1:8099`. Both providers then use the mock, report `mode: mock` and never read or write the persistent cache. The setting accepts only `http://127.0.0.1[:port]` or `localhost`, and the app refuses to start with it when `AEGIS_ENV=prod`. Outcomes by indicator: URLhaus (URL or host contains) `malware`/`evil` listed, `ratelimit` 429, `servererror` 500, `malformed` bad body, `slow` 8 s (times out); AbuseIPDB by last octet: `.66` listed (score 87), `.99` 429, `.98` 500, `.97` bad body, `.96` slow; anything else not listed. A mock `listed` still scores like a real listing, so use it for demos only.
 - **Fixtures.** `backend/app/intel/fixtures/*.json` are synthetic bodies in the providers' documented shapes (not recorded from the live services). The mock server and the contract tests (`tests/test_intel_reliability.py`) share them.
 - **Limits.** The mock matches the documented shapes, not undocumented provider behaviour. The breaker does not read `Retry-After`. Nothing retries inside one investigation; backoff acts between lookups. The UI does not show provider health yet (it is in the report JSON). Health shows this process only.
+
+### Submission kinds (phase 14b)
+
+`POST /api/submissions` takes one string, `target`, and works out the kind. The value is normalized before anything is stored, and is rejected with `422` (the input is never echoed) if it is malformed.
+
+| Kind | Write it as | Normalized to | Threat intel | Knowledge base | Features (observations) |
+|---|---|---|---|---|---|
+| `url`, `domain`, `ip`, `email` | as before | as before | URLhaus, AbuseIPDB (as before) | yes | host and URL measures (as before) |
+| `hash` | 32, 40 or 64 hex characters (MD5, SHA-1, SHA-256), any case | lower case | **URLhaus** payload lookup for MD5 and SHA-256. **SHA-1: no provider** (URLhaus does not accept it), so it is `unavailable: unsupported_kind` | yes | `hash_algorithm`, `hash_length`, `hash_is_empty_file` |
+| `cve` | `CVE-YYYY-NNNN` (4 to 7 digits, year 1999-2999), any case | upper case | **none** | yes | `cve_year`, `cve_sequence_digits` |
+| `actor` | `actor:NAME` (the prefix is required: a bare name cannot be told from a host) | spaces collapsed, case kept | **none** | yes | `actor_name_length`, `actor_word_count`, `actor_has_digits` |
+
+- **No host.** These kinds are stored with host `""` and host class `not_applicable`. Nothing is resolved or connected to for them, and no host-based features are produced. Actor names are ASCII letters, digits, spaces and `. _ ' -` (up to 64 characters).
+- **Unavailable is not negative.** A kind no provider covers (CVE, actor) gets no threat-intel evidence at all, only the gap `no threat-intel provider covers this kind of indicator`, and its verdict is never `no_listing_found`. A hash URLhaus has not seen is `not_listed` (still not "safe"); an unsupported or failed lookup is `unavailable` with its reason.
+- **Provenance** is unchanged: provider answers are `verified_intel` with source, version, response hash and `intel_origin` (live, cached or mock); features are `observation`; reference passages are `knowledge`. The submitted value is never sent to the model, and knowledge queries are fixed phrases per kind.
+- **No block proposal** is drafted for these kinds even when URLhaus lists a hash: a proposal targets a public host.
+- **Mock server:** a hash starting with `dead` is listed (synthetic fixture); any other hash is not listed.
+- **The UI** accepts every kind on the Analyze tab and checks the value before sending (`frontend/src/lib/submission.ts`, mirroring the backend). The older Investigate form is unchanged.
+
+### Evidence quality and provenance (phase 14c)
+
+Every evidence item in an agent report keeps its **kind** (`verified_intel`, `observation`, `model_prediction`, `knowledge`,
+`llm_inference`); items of different kinds are never merged, counted together or shown in one group.
+
+- **Deduplication.** `EvidenceItem.fingerprint` is a SHA-256 of kind, name, source, version and the exact value (so `true`
+  and `1` differ); times are not part of it. Repeats collapse to the first occurrence before ids (`E1`, `E2`, ...) are assigned,
+  so risk scoring, the prompt, citations and proposals all see the same list. Scores are unchanged by this phase.
+- **Provenance** (all optional; `null` = not recorded, never guessed): `provider`, `origin` (`live`, `cached`, `mock`,
+  `local`), `retrieved_at`, `observed_at`. Providers do not report when they saw an indicator, so `observed_at` is normally
+  `null`; a cached answer keeps its original `retrieved_at`.
+- **Excerpts.** `excerpt` is at most 500 printable characters of the raw provider body or passage text; `excerpt_sha256` is the
+  SHA-256 of the *whole* raw text (for providers it equals the `raw_sha256` fact). An excerpt without a hash, or the reverse,
+  is invalid. Excerpts are untrusted text: they are never put in the model prompt.
+- **Freshness.** Each item in the report has `freshness`: `fresh` (observed or retrieved within 7 days), `stale` (older) or
+  `undated`. Stale verified intel adds a gap. Cached intel is judged by when it was first retrieved.
+- **Prompt limit.** The model is shown at most 60 items. When there are more, the report's `evidence_summary` has
+  `truncated: true` and `prompt_omitted`, a gap names the numbers, the prompt tells the model what it was not shown, and
+  citations to unseen items are dropped. The report itself always lists every item.
+- **`evidence_summary`** (new in `AgentReport`; absent in older stored reports): `collected`, `unique`, `duplicates_merged`,
+  `malformed_dropped` (invalid entries are dropped, counted and reported as a gap), `by_kind`, `fresh`/`stale`/`undated`,
+  `prompt_limit`, `prompt_omitted`, `truncated`.
+
+The Analyze page shows these: origin and retrieval time per item, a "stale" tag, the excerpt with its hash, the duplicate and
+freshness counts, and a warning when the prompt limit was hit. The `evidence` table keeps the original columns; the new fields
+live in the stored report JSON.
 
 ### Data sent to the Anthropic API
 
@@ -353,7 +399,7 @@ All endpoints except `/api/health` need `Authorization: Bearer <key>` when keys 
 | `GET /api/indicators/{type}:{value}` | One indicator and its relationships (404 if absent) |
 | `GET /api/graph` | Whole graph (nodes and edges) |
 | `GET /api/health/ready` | Readiness: 503 while a configured PostgreSQL is unreachable (needs auth) |
-| `POST /api/submissions` | `{target}` (URL, domain, IP or email, max 2048 characters). Runs the investigation agent synchronously (up to about a minute) and returns the stored report: risk, evidence, narrative, draft proposals, gaps. User token only (403 for a shared key); 422 invalid target; 429 AI rate limit; 503 when the concurrent-run cap is reached or PostgreSQL is unavailable |
+| `POST /api/submissions` | `{target}` (a URL, domain, IP, email, MD5/SHA-1/SHA-256 hash, CVE ID or `actor:NAME`; max 2048 characters; malformed input is `422` and is never echoed). Runs the investigation agent synchronously (up to about a minute) and returns the stored report: risk, evidence, narrative, draft proposals, gaps. User token only (403 for a shared key); 422 invalid target; 429 AI rate limit; 503 when the concurrent-run cap is reached or PostgreSQL is unavailable |
 | `GET /api/investigations` | Your saved investigations (summaries with `workflow`, `status`, `verdict`); needs a user token and PostgreSQL |
 | `GET /api/investigations/{id}` | One saved investigation with its report; 404 if absent or not yours |
 | `GET /api/proposals`, `GET /api/proposals/{id}` | Your own proposals (`?status=draft\|approved\|rejected`); 404 if absent or not yours |

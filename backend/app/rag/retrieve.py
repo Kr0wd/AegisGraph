@@ -12,7 +12,7 @@ Rules this module enforces:
 
 import psycopg
 
-from app.evidence import EvidenceItem
+from app.evidence import EvidenceItem, text_excerpt
 from app.ingest.submission import Submission
 from app.rag import store
 from app.rag.embed import Embedder
@@ -30,6 +30,9 @@ _BASE = {
     "domain": "suspicious domain name registration and lookalike domains",
     "ip": "IP address used as the host of a link",
     "email": "phishing email sender authentication and spoofing",
+    "hash": "malware file hash sample identification",
+    "cve": "software vulnerability CVE identifier and exploitation",
+    "actor": "threat actor group attribution and tactics",
 }
 _FLAG = {
     "defanged": "defanged indicators",
@@ -76,4 +79,5 @@ def retrieve(
 def passage_evidence(p: Passage) -> EvidenceItem:
     """`knowledge` evidence: name = chunk id, source = document id, value = the passage text, version = the
     document's content hash prefix (so a stored citation can be checked against the corpus later)."""
-    return EvidenceItem(kind="knowledge", name=p.chunk_id, value=p.text, source=p.doc_id, version=p.doc_sha256[:16])
+    return EvidenceItem(kind="knowledge", name=p.chunk_id, value=p.text, source=p.doc_id, version=p.doc_sha256[:16],
+                        provider="aegis.corpus", origin="local", **text_excerpt(p.text))

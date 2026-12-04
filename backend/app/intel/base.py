@@ -24,7 +24,7 @@ from typing import Literal, Protocol
 
 from pydantic import SecretStr
 
-from app.evidence import EvidenceItem
+from app.evidence import EvidenceItem, bounded_excerpt
 from app.ingest.submission import Submission
 from app.intel import fetch as net
 from app.security import RateLimiter
@@ -58,22 +58,25 @@ class IntelResult:
     raw_sha256: str | None = None  # hash of the provider's raw response body (the body itself is not kept)
     retrieved_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     origin: Origin = "live"
+    raw_excerpt: str | None = None  # bounded printable start of the raw body; its full hash is raw_sha256
 
     def to_evidence(self) -> list[EvidenceItem]:
         """`verified_intel` only for what a provider actually reported; a failed lookup is an `observation`."""
+        prov = {"provider": self.provider, "origin": self.origin, "retrieved_at": self.retrieved_at}
         if self.status == "unavailable":
             return [EvidenceItem(kind="observation", name="intel_unavailable", value=self.reason or "unknown",
-                                 source=self.provider, version=self.version)]
+                                 source=self.provider, version=self.version, **prov)]
 
-        def item(name: str, value: Fact) -> EvidenceItem:
+        def item(name: str, value: Fact, **extra: str) -> EvidenceItem:
             return EvidenceItem(kind="verified_intel", name=name, value=value, source=self.provider,
-                                version=self.version)
+                                version=self.version, **prov, **extra)
 
-        out = [item("listed", self.status == "listed")]
+        excerpt = {"excerpt": self.raw_excerpt, "excerpt_sha256": self.raw_sha256} if self.raw_excerpt and re.fullmatch(r"[0-9a-f]{64}", self.raw_sha256 or "") else {}
+        out = [item("listed", self.status == "listed", **excerpt)]
         out += [item(k, v) for k, v in self.facts.items()]
         out += [item("raw_sha256", self.raw_sha256 or ""), item("retrieved_at", self.retrieved_at.isoformat())]
         out.append(EvidenceItem(kind="observation", name="intel_origin", value=self.origin, source=self.provider,
-                                version=self.version))  # an observation: how we got the answer, not a provider claim
+                                version=self.version, **prov))  # an observation: how we got the answer, not a provider claim
         return out
 
 
@@ -187,7 +190,7 @@ class Provider(ABC):
         except (BadResponse, ValueError, TypeError, KeyError, RecursionError):
             return self._unavailable("bad_response")
         return IntelResult(self.name, self.version, verdict, facts=facts, raw_sha256=hashlib.sha256(body).hexdigest(),
-                           origin="mock" if self._mock else "live")
+                           raw_excerpt=bounded_excerpt(body), origin="mock" if self._mock else "live")
 
     def _stored(self, cache_id: str) -> IntelResult | None:
         if self._store is None or self._ttl <= 0:

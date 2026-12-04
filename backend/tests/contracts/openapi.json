@@ -10,6 +10,16 @@
             "title": "Evidence",
             "type": "array"
           },
+          "evidence_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "gaps": {
             "items": {
               "type": "string"
@@ -139,6 +149,16 @@
       },
       "CitedEvidence": {
         "properties": {
+          "freshness": {
+            "default": "undated",
+            "enum": [
+              "fresh",
+              "stale",
+              "undated"
+            ],
+            "title": "Freshness",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -256,6 +276,36 @@
       },
       "EvidenceItem": {
         "properties": {
+          "excerpt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
+          },
+          "excerpt_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt Sha256"
+          },
+          "fingerprint": {
+            "description": "Stable identity of the claim: same kind, name, source, version and exact value, whenever it was fetched.",
+            "readOnly": true,
+            "title": "Fingerprint",
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "verified_intel",
@@ -271,6 +321,59 @@
             "maxLength": 64,
             "title": "Name",
             "type": "string"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "live",
+                  "cached",
+                  "mock",
+                  "local"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "retrieved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieved At"
           },
           "source": {
             "maxLength": 64,
@@ -305,9 +408,77 @@
           "name",
           "value",
           "source",
-          "version"
+          "version",
+          "fingerprint"
         ],
         "title": "EvidenceItem",
+        "type": "object"
+      },
+      "EvidenceSummary": {
+        "description": "What happened to the evidence between collection and the report, so nothing is dropped silently.",
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Kind",
+            "type": "object"
+          },
+          "collected": {
+            "title": "Collected",
+            "type": "integer"
+          },
+          "duplicates_merged": {
+            "title": "Duplicates Merged",
+            "type": "integer"
+          },
+          "fresh": {
+            "title": "Fresh",
+            "type": "integer"
+          },
+          "malformed_dropped": {
+            "title": "Malformed Dropped",
+            "type": "integer"
+          },
+          "prompt_limit": {
+            "title": "Prompt Limit",
+            "type": "integer"
+          },
+          "prompt_omitted": {
+            "title": "Prompt Omitted",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "undated": {
+            "title": "Undated",
+            "type": "integer"
+          },
+          "unique": {
+            "title": "Unique",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "collected",
+          "unique",
+          "duplicates_merged",
+          "malformed_dropped",
+          "by_kind",
+          "fresh",
+          "stale",
+          "undated",
+          "prompt_limit",
+          "prompt_omitted",
+          "truncated"
+        ],
+        "title": "EvidenceSummary",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1216,6 +1387,7 @@
       "SubmissionRequest": {
         "properties": {
           "target": {
+            "description": "A URL, domain, IP address, email, MD5/SHA-1/SHA-256 file hash, CVE id (CVE-YYYY-NNNN) or a threat actor as 'actor:NAME'. Normalized by the agent; malformed input is 422.",
             "maxLength": 2048,
             "minLength": 1,
             "title": "Target",

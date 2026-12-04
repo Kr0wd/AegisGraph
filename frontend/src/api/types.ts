@@ -63,8 +63,36 @@ export interface Health { status: string; app: string; env: string }
 // ---- investigation agent (POST /api/submissions) and proposals; mirrors the backend models ----
 
 export type EvidenceKind = "verified_intel" | "observation" | "model_prediction" | "knowledge" | "llm_inference";
-export interface EvidenceItem { kind: EvidenceKind; name: string; value: boolean | number | string; source: string; version: string }
-export interface CitedEvidence { id: string; item: EvidenceItem } // id: E1, E2, ...
+export interface EvidenceItem {
+  kind: EvidenceKind;
+  name: string;
+  value: boolean | number | string;
+  source: string;
+  version: string;
+  // Provenance (Phase 14c); absent or null on reports stored earlier. Null means "not recorded", never a guess.
+  provider?: string | null;
+  origin?: "live" | "cached" | "mock" | "local" | null;
+  retrieved_at?: string | null;
+  observed_at?: string | null;
+  excerpt?: string | null; // bounded raw text; excerpt_sha256 hashes the WHOLE raw text
+  excerpt_sha256?: string | null;
+  fingerprint?: string;
+}
+export type Freshness = "fresh" | "stale" | "undated";
+export interface CitedEvidence { id: string; item: EvidenceItem; freshness?: Freshness } // id: E1, E2, ...
+export interface EvidenceSummary {
+  collected: number;
+  unique: number;
+  duplicates_merged: number;
+  malformed_dropped: number;
+  by_kind: Record<string, number>;
+  fresh: number;
+  stale: number;
+  undated: number;
+  prompt_limit: number;
+  prompt_omitted: number;
+  truncated: boolean;
+}
 
 export interface RiskContribution { rule: string; provider: string | null; evidence_ids: string[]; points: number; reason: string }
 export interface RiskAssessment {
@@ -95,6 +123,7 @@ export interface AgentReport {
   risk: RiskAssessment;
   submission: Record<string, unknown>; // kind, redacted target, host class, flags
   evidence: CitedEvidence[];
+  evidence_summary?: EvidenceSummary | null; // absent on reports stored before Phase 14c
   narrative: AgentNarrative | null;
   proposals: ProposalDraft[];
   gaps: string[];

@@ -1,5 +1,5 @@
-"""Submission validation: turn one untrusted string (URL, domain, IP or email) into a typed, normalized,
-classified `Submission`. Pure functions, no network, no DNS.
+"""Submission validation: turn one untrusted string (URL, domain, IP, email, file hash, CVE id or actor name) into a
+typed, normalized, classified `Submission`. Pure functions, no network, no DNS.
 
 Limits worth knowing (also in the README):
 - Host classification is lexical. A public-looking name can still resolve to a private address (DNS
@@ -7,6 +7,9 @@ Limits worth knowing (also in the README):
 - Homoglyph detection uses a small curated Cyrillic/Greek table plus mixed-script detection; it is a flag for
   review, not proof of abuse, and does not catch ASCII look-alikes ("rn" vs "m").
 - Only http/https URLs are accepted; quoted/SMTPUTF8 email local parts are rejected.
+- Hashes are bare hex (md5/sha1/sha256), CVE ids are CVE-YYYY-NNNN+, and an actor needs the explicit prefix
+  `actor:` (a name cannot be told apart from a host). These kinds have no host: host is "" and host_class
+  "not_applicable". Actor names are ASCII letters, digits, spaces and . _ ' - (up to 64 characters).
 
 Errors are `SubmissionError` with fixed messages: the rejected input is never echoed (it may be hostile or
 contain secrets).
@@ -26,9 +29,10 @@ MAX_LOCAL = 64
 MAX_HOST = 253
 MAX_LABEL = 63
 
-Kind = Literal["url", "domain", "ip", "email"]
+Kind = Literal["url", "domain", "ip", "email", "hash", "cve", "actor"]
 HostClass = Literal[
-    "public", "loopback", "private", "link_local", "metadata", "multicast", "unspecified", "reserved", "internal_name"
+    "public", "loopback", "private", "link_local", "metadata", "multicast", "unspecified", "reserved", "internal_name",
+    "not_applicable",  # hash, cve and actor submissions have no host
 ]
 Flag = Literal[
     "defanged", "assumed_scheme", "userinfo", "nonstandard_port", "obfuscated_ip", "punycode", "idn", "mixed_script",
@@ -41,6 +45,11 @@ _NUMERIC_PART = re.compile(r"^(0x[0-9a-f]*|\d+)$", re.IGNORECASE)
 _DEFAULT_PORT = {"http": 80, "https": 443}
 _INTERNAL_SUFFIXES = (".localhost", ".local", ".internal", ".localdomain", ".home.arpa", ".lan", ".intranet")
 _METADATA_IPS = {ipaddress.ip_address("169.254.169.254"), ipaddress.ip_address("fd00:ec2::254")}
+_HASH_LEN = {32: "md5", 40: "sha1", 64: "sha256"}
+_HEX = re.compile(r"^[0-9a-f]+$")
+_CVE = re.compile(r"^CVE-(\d{4})-(\d{4,7})$")
+_ACTOR_PREFIX = re.compile(r"^actor\s*:(.*)$", re.IGNORECASE | re.DOTALL)
+_ACTOR = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._'-]{0,62}[A-Za-z0-9._'])?$")
 _DOTS = str.maketrans({"。": ".", "｡": "."})  # ideographic full stops: IDNA treats them as dots
 
 _REFANG = [  # applied in order
@@ -79,8 +88,9 @@ class Submission(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def ssrf_safe(self) -> bool:
-        """True only for hosts that are globally routable by their form. Not a guarantee (see module docstring)."""
-        return self.host_class == "public"
+        """True only for hosts that are globally routable by their form, or for kinds with no host at all (nothing is
+        connected to). Not a guarantee (see module docstring)."""
+        return self.host_class in ("public", "not_applicable")
 
     def log_fields(self) -> dict:
         """Safe to log: no email, path, query or credentials."""
@@ -102,10 +112,19 @@ def parse_submission(raw: str) -> Submission:
     text = raw.strip()
     if not text:
         raise SubmissionError("submission is empty")
+    if m := _ACTOR_PREFIX.match(text):  # before the character check: a name legitimately contains spaces
+        return _actor(m.group(1))
     # Control, format (zero-width, bidi overrides), separator characters and backslashes have no place in an
     # indicator and enable spoofing/smuggling.
     if any(unicodedata.category(c)[0] in "CZ" for c in text) or "\\" in text:
         raise SubmissionError("submission contains forbidden characters")
+
+    if _HEX.match(text.lower()) and len(text) in _HASH_LEN:
+        return _no_host("hash", text.lower())
+    if cve := _CVE.match(text.upper()):
+        if not 1999 <= int(cve.group(1)) <= 2999:
+            raise SubmissionError("invalid CVE id")
+        return _no_host("cve", text.upper())
 
     flags: list[Flag] = []
     text, changed = _refang(text)
@@ -244,6 +263,22 @@ def _homoglyph_flags(unicode_host: str, flags: list[Flag]) -> None:
 
 
 # ---------------------------------------------------------------- kinds
+
+
+def hash_algorithm(value: str) -> str:
+    """md5, sha1 or sha256, from the length of a normalized hash submission."""
+    return _HASH_LEN[len(value)]
+
+
+def _no_host(kind: Kind, value: str) -> Submission:
+    return Submission(kind=kind, value=value, host="", host_class="not_applicable")
+
+
+def _actor(name: str) -> Submission:
+    name = re.sub(r" +", " ", name.strip())
+    if not _ACTOR.match(name):
+        raise SubmissionError("invalid actor name")
+    return _no_host("actor", name)
 
 
 def _bare_host(text: str, flags: list[Flag]) -> Submission:

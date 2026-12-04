@@ -78,7 +78,10 @@ def get_run_status(
 
 
 class SubmissionRequest(BaseModel):
-    target: str = Field(min_length=1, max_length=MAX_INPUT)  # a URL, domain, IP or email; parsed by the agent
+    target: str = Field(
+        min_length=1, max_length=MAX_INPUT,
+        description="A URL, domain, IP address, email, MD5/SHA-1/SHA-256 file hash, CVE id (CVE-YYYY-NNNN) or a threat actor as 'actor:NAME'. Normalized by the agent; malformed input is 422.",
+    )
 
 
 @router.post("/submissions", response_model=AgentReport)

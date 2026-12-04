@@ -74,6 +74,22 @@ export function AgentReportView({ report, graphNodeId, onViewGraph }: {
       <section className="card" aria-label="Evidence">
         <h3>Evidence</h3>
         {report.evidence.length === 0 && <p className="muted">No evidence was collected.</p>}
+        {report.evidence_summary && (
+          <>
+            <p className="muted">
+              {report.evidence_summary.unique} unique of {report.evidence_summary.collected} collected
+              {report.evidence_summary.duplicates_merged > 0 && `, ${report.evidence_summary.duplicates_merged} duplicate(s) merged`}
+              {report.evidence_summary.malformed_dropped > 0 && `, ${report.evidence_summary.malformed_dropped} malformed dropped`}
+              {`. Freshness: ${report.evidence_summary.fresh} recent, ${report.evidence_summary.stale} stale, ${report.evidence_summary.undated} undated.`}
+            </p>
+            {report.evidence_summary.truncated && (
+              <p role="alert" className="tag tag-ai">
+                Evidence truncated for the AI: it saw {report.evidence_summary.prompt_limit} items and{" "}
+                {report.evidence_summary.prompt_omitted} more were not shown to it. The list below is complete.
+              </p>
+            )}
+          </>
+        )}
         {GROUPS.map((g) => {
           const items = report.evidence.filter((e) => e.item.kind === g.kind);
           if (items.length === 0) return null;
@@ -89,6 +105,17 @@ export function AgentReportView({ report, graphNodeId, onViewGraph }: {
                   <li key={e.id}>
                     <strong>{e.id}</strong> <em>{e.item.name}</em> <span>{String(e.item.value)}</span>
                     <span className="muted">{e.item.source} {e.item.version}</span>
+                    {e.item.origin && <span className="muted"> via {e.item.origin}</span>}
+                    {e.item.retrieved_at && <span className="muted"> retrieved {e.item.retrieved_at}</span>}
+                    {e.item.observed_at && <span className="muted"> observed {e.item.observed_at}</span>}
+                    {e.freshness === "stale" && <span className="tag tag-ai">stale: older than 7 days</span>}
+                    {e.item.excerpt && (
+                      <details>
+                        <summary>Raw excerpt</summary>
+                        <pre>{e.item.excerpt}</pre>
+                        <span className="muted">sha256 of full source: {e.item.excerpt_sha256}</span>
+                      </details>
+                    )}
                   </li>
                 ))}
               </ul>
