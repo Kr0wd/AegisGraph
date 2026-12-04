@@ -25,6 +25,15 @@ Agentic cybersecurity & threat-intelligence platform: ingest threat data -> buil
 9. Persistence + API protection: SQLite write-through graph store (stdlib, no new dependency), bearer API keys, rate limits (per-IP general, per-key on the AI endpoint) - done
 10. Docker + deployment readiness: Dockerfiles (backend, frontend/nginx), docker-compose.yml with a persistent volume, health checks, key injected by nginx - files written; images NOT built or run (no container engine available; see README Limitations)
 
-Open (see README Limitations): building and running the Docker setup, live verification of the Claude integration, multi-process or server-database storage, per-user auth, server-side report history, automated and cross-browser testing of the UI.
+Phases 11-14c below were built after the original prototype (commit subjects, not original plan numbers; see `docs/PLAN-v2.md`):
+- PostgreSQL + pgvector persistence, migration runner (001-008), append-only audit log - done (`43cc450`)
+- Per-user tokens, owner-scoped history, revocation; later expiry, rotation, admin role (migration 006) and per-user graph isolation - done (`559eeef`, `1bb68b0`, `ba61ec5`)
+- Submission validation and static features; guarded URLhaus/AbuseIPDB providers with cache - done (`5a90fa4`, `cb613c8`, `251c035`)
+- RAG retrieval, LangGraph fixed workflow, deterministic risk-v1 engine, proposals/approvals/export - done (`c2724a6`, `58d6938`, `eca5c83`, `3f0c9ef`)
+- Frontend investigation UI and history; CI quality gates, licence/security docs - done (`b9c954d`..`00a9f15`, `ee71d5f`, `4df189c`)
+- 14a: investigation-run and threat-intel reliability - done (`60e86fc`, `7c0dfbd`)
+- 14b-14c: hash/CVE/actor submission kinds; evidence dedupe, provenance, freshness, 60-item prompt cap - done (`349eae0`; verified 2026-12-04: ruff clean, 750 backend passed / 187 skipped without Docker, 134 frontend passed)
 
-Stack: Python 3.11, FastAPI, pydantic, networkx, sqlite3 (stdlib), Anthropic SDK; React, TypeScript, Vite; pytest, vitest.
+Not built, deliberately out of scope: phishing classifier, Neo4j. Open (see README Limitations): CI never run on GitHub, no live Claude or threat-intel verification, SQLite graph is single-process.
+
+Stack: Python 3.11, FastAPI, pydantic, LangGraph, PostgreSQL 16 + pgvector, networkx + sqlite3 (indicator graph), Anthropic SDK; React, TypeScript, Vite; pytest, vitest.

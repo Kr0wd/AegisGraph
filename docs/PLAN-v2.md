@@ -1,6 +1,6 @@
 # AegisGraph v2 — Architecture and Phased Plan
 
-Status: **plan only, nothing implemented.** `PLAN.md` (the 10-phase prototype record) is unchanged.
+Status (2026-12-04): **largely implemented through Phase 14c** (see `PLAN.md` for commits). Phase 5 (classifier) and Phase 6 (Neo4j) were not built and are out of scope. The text below is the original plan, kept for design rationale.
 Goal: a user submits a URL, domain or email and gets an explainable, evidence-based investigation. Every claim is
 traceable to evidence, and every piece of evidence says where it came from.
 

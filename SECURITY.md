@@ -60,7 +60,7 @@ Each point is covered by automated tests in this repository; none has been indep
 - **Shared keys.** If `AEGIS_API_KEY` is set, anyone who can reach the UI port has that key's access (without an
   identity), including everything in the single `shared` graph, which is where graph data written before graph
   ownership was added lives until an operator moves it to a user. Leave the key unset to require per-user tokens.
-- **Tokens:** no expiry, rotation policy, roles, SSO or per-user quotas; revocation is manual.
+- **Tokens:** tokens expire and can be rotated (`POST /api/tokens/rotate`), and an admin role exists (migration 006); no SSO, finer roles or per-user quotas; issuing is operator-only and non-admin revocation is manual.
 - **No TLS in the bundled stack.** Terminate TLS in front of it. The UI port binds to `127.0.0.1` by default.
 - **Per-process state.** Rate limits and the agent concurrency cap are in memory and per process, and the backend must
   run as a single container. Behind a reverse proxy all users share one client address for the per-IP limit.
