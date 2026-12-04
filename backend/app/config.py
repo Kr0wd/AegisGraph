@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     anthropic_model: str = "claude-opus-5-5"
     anthropic_max_tokens: int = 16000
+    llm_provider: Literal["anthropic", "nvidia"] = "anthropic"
+    nvidia_api_key: SecretStr = SecretStr("")  # NVIDIA NIM key (nvapi-...); used when llm_provider=nvidia
+    nvidia_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     cors_origins: str = ""  # comma-separated explicit origins; empty = CORS disabled (same-origin / dev proxy)
     max_body_bytes: int = 1_000_000  # enforced from the Content-Length header
     database_path: str = "aegis.db"  # SQLite file for the graph; empty string = in-memory only (nothing persisted)

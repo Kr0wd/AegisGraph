@@ -313,6 +313,12 @@ code sends; it does not describe how Anthropic stores or uses data, which is gov
 your account settings, and has not been reviewed here. Do not set `ANTHROPIC_API_KEY` if your indicators or graph data
 may not leave your network. A live request has never been made against the real API (see Limitations).
 
+## Alternative LLM provider: NVIDIA NIM
+
+Set `AEGIS_LLM_PROVIDER=nvidia` and `AEGIS_NVIDIA_API_KEY` (optional `AEGIS_NVIDIA_MODEL`, default `nvidia/nemotron-3.5-super-vl-120b-a12b`) to use NVIDIA NIM's OpenAI-compatible API instead of Anthropic (`app/agents/nvidia.py`; 4000 max output tokens, 60s timeout, reasoning disabled). Unit-tested with `httpx.MockTransport` (`tests/test_nvidia.py`).
+
+**Live smoke check, 2026-12-04:** one real call with a single `lookup` tool, model `nvidia/nemotron-3.5-super-vl-120b-a12b`: `stop_reason=tool_use`, tool call `lookup {'ip': '1.1.1.1'}`. This verifies auth, the request shape and tool-call parsing only. A full investigation was not run, and the Postgres-backed LangGraph workflow and the URLhaus/AbuseIPDB providers remain unrun live (no Docker, no intel keys).
+
 ## Knowledge retrieval (RAG)
 
 `backend/app/rag/` retrieves passages from a small, hash-pinned corpus of published security documents. The investigation agent uses it (`POST /api/submissions`): the query is built from fixed phrases, never from the submitted target, and a missing corpus, embedder or database is recorded as a gap in the report, not a crash. The first query downloads the embedding model (about 67 MB).

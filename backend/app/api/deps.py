@@ -12,6 +12,8 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 from app.agents.claude import ClaudeClient
 from app.agents.graph import Deps, InvestigationAgent
 from app.agents.llm import LLMClient
+from app.agents.nvidia import NvidiaClient
+from app.config import settings
 from app.db.users import AuthUser
 from app.graph.persistence import SHARED_OWNER
 from app.graph.store import GraphStore
@@ -22,8 +24,8 @@ from app.rag import FastEmbedder, retrieve_passages
 
 @lru_cache
 def get_llm() -> LLMClient:
-    """Credentials are resolved by the Anthropic SDK from the environment and never leave the process."""
-    return ClaudeClient()
+    """Credentials never leave the process: the Anthropic SDK reads its own env, NVIDIA uses AEGIS_NVIDIA_API_KEY."""
+    return NvidiaClient() if settings.llm_provider == "nvidia" else ClaudeClient()
 
 
 def get_pool(request: Request) -> ConnectionPool | None:
@@ -81,7 +83,7 @@ def get_conn(pool: Annotated[ConnectionPool | None, Depends(get_pool)]) -> Itera
 
 def get_agent(request: Request) -> InvestigationAgent:
     """The investigation agent, built on first use from the app's own parts. Needs the database (503 without it).
-    Claude only when ANTHROPIC_API_KEY is set (else the report records a gap). The knowledge base is queried through
+    The LLM only when its key is set (ANTHROPIC_API_KEY, or AEGIS_NVIDIA_API_KEY with AEGIS_LLM_PROVIDER=nvidia) (else the report records a gap). The knowledge base is queried through
     a closure over the pool and a lazily loaded embedder, so a missing corpus or model is a recorded gap, not a crash."""
     app = request.app
     pool = app.state.pg
@@ -95,7 +97,8 @@ def get_agent(request: Request) -> InvestigationAgent:
                 with pool.connection(timeout=3) as conn:
                     return retrieve_passages(conn, embedder, query)
 
-            llm = get_llm() if os.environ.get("ANTHROPIC_API_KEY") else None
+            has_key = settings.nvidia_api_key.get_secret_value() if settings.llm_provider == "nvidia" else os.environ.get("ANTHROPIC_API_KEY")
+            llm = get_llm() if has_key else None
             app.state.agent = InvestigationAgent(
                 Deps(providers=build_providers(app.state.cfg, PgResultStore(pool)), knowledge=knowledge, llm=llm), pool,
                 timedelta(minutes=app.state.cfg.run_stale_minutes),
