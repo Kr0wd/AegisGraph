@@ -1,3 +1,5 @@
+import ipaddress
+
 import pytest
 from pydantic import ValidationError
 
@@ -67,7 +69,7 @@ SSRF = [
     ("http://0177.0.0.1/", "loopback", "127.0.0.1"),  # octal
     ("http://0x7f000001/", "loopback", "127.0.0.1"),
     ("http://[::1]/", "loopback", "::1"),
-    ("http://[::ffff:127.0.0.1]/", "loopback", "::ffff:7f00:1"),  # IPv4-mapped
+    ("http://[::ffff:127.0.0.1]/", "loopback", ipaddress.ip_address("::ffff:127.0.0.1").compressed),  # IPv4-mapped; text form varies by Python patch
     ("http://[2002:7f00:1::]/", "loopback", "2002:7f00:1::"),  # 6to4 embedding 127.0.0.1
     ("http://169.254.169.254/latest/meta-data/", "metadata", "169.254.169.254"),
     ("http://2852039166/", "metadata", "169.254.169.254"),

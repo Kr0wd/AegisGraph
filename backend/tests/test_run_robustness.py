@@ -25,6 +25,9 @@ KEY = "retry-key-0001"
 def env(db, monkeypatch):  # noqa: F811
     app, tokens = make(db, monkeypatch, run_stale_minutes=5, run_recovery_interval_s=0, agent_max_concurrent=8)
     with TestClient(app, raise_server_exceptions=False) as client:
+        for t in threading.enumerate():  # the one-shot startup recovery must finish before a test plants an old run
+            if t.name == "aegis-recover":
+                t.join(30)
         e = Env(client, tokens, db)
         e.app = app
         yield e
