@@ -6,8 +6,7 @@ your own review, authentication in front of it, and TLS.
 
 ## Supported versions
 
-There are no tagged releases. Only the latest commit on the default branch receives security fixes. Older commits are
-not patched.
+One tag exists (`v1.0.0`; the README release badge reads it). Only the latest commit on the default branch receives security fixes; the tag and older commits are not patched.
 
 ## Reporting a vulnerability
 
@@ -36,6 +35,7 @@ documentation or hardening requests rather than vulnerabilities.
 
 Each point is covered by automated tests in this repository; none has been independently reviewed.
 
+- Data lives in PostgreSQL 16 with the pgvector extension (users, tokens, investigations, proposals, append-only audit log, knowledge chunks, intel cache; migrations 001-008). Token expiry, rotation and the admin role come from migration 006.
 - Per-user bearer tokens (256 random bits) are stored only as SHA-256 hashes; tokens and API keys are never logged. User tokens expire (`AEGIS_TOKEN_TTL_DAYS`, default 90), can be rotated (`POST /api/tokens/rotate`) and are revoked server-side on sign-out (`DELETE /api/tokens/current`). Ingestion needs the admin role, granted only by an operator CLI.
   Static shared keys are compared in constant time and carry no identity: agent, proposal and export endpoints answer
   403 to them.
@@ -66,8 +66,8 @@ Each point is covered by automated tests in this repository; none has been indep
   run as a single container. Behind a reverse proxy all users share one client address for the per-IP limit.
 - **Request size** is limited from the `Content-Length` header only; enforce a limit at your proxy as well.
 - **Data sent to third parties.** Submitted indicators go to URLhaus and AbuseIPDB when keys are set, and collected
-  evidence goes to the Anthropic API when `ANTHROPIC_API_KEY` is set. The README sections "External data sharing" and
-  "Data sent to the Anthropic API" list exactly what each receives. In particular the legacy `/api/investigate`
+  evidence goes to the configured LLM provider: the Anthropic API when `ANTHROPIC_API_KEY` is set, or NVIDIA NIM (`https://integrate.api.nvidia.com`) when `AEGIS_LLM_PROVIDER=nvidia` and `AEGIS_NVIDIA_API_KEY` are set. The README sections "External data sharing" and
+  "Data sent to the Anthropic API" list exactly what each receives; the NVIDIA path sends the same agent prompt shape and was exercised live with synthetic data only. In particular the legacy `/api/investigate`
   workflow sends the indicator values from your graph to Anthropic, while the agent workflow does not send the
   submitted target.
 - **Risk scores are an interim policy**, not measured against data, and not a probability. A `no_listing_found` or

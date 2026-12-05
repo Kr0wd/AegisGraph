@@ -1,0 +1,116 @@
+{
+  "created_at": "2026-12-05T08:43:34+00:00",
+  "provider": "nvidia",
+  "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+  "scenarios": 3,
+  "environment": {
+    "workflow": "real LangGraph agent (agents/graph.py) with real NvidiaClient",
+    "intel": "app.intel.mock_server fixtures (SYNTHETIC, loopback; no external intel APIs)",
+    "knowledge": "bundled corpus, real fastembed bge-small embeddings, in-memory cosine search (substitute for the pgvector store: no PostgreSQL available), min score 0.70",
+    "database": "none (no persistence, no audit rows)",
+    "trials": 1
+  },
+  "aggregate": {
+    "narrative_consistency_pass_rate": 0.6667,
+    "narrative_consistency_definition": "narrative parsed as schema-valid JSON, not contradicting the deterministic verdict, citing at least one evidence id and only ids that exist",
+    "completed_runs": 3,
+    "mean_investigation_seconds": 6.522,
+    "llm_calls": 6,
+    "llm_http_errors": 0,
+    "input_tokens": 27300,
+    "output_tokens": 1246
+  },
+  "results": [
+    {
+      "scenario": "suspicious_url",
+      "target": "http://malware-download.example.test/payload.exe",
+      "seconds": 12.323,
+      "error": null,
+      "llm_calls": 2,
+      "input_tokens": 9860,
+      "output_tokens": 544,
+      "status": "awaiting_review",
+      "verdict": "reported_malicious",
+      "level": "high",
+      "score": 70,
+      "evidence_items": 33,
+      "evidence_kinds": [
+        "knowledge",
+        "llm_inference",
+        "observation",
+        "verified_intel"
+      ],
+      "knowledge_passages": 5,
+      "tool_calls": [
+        "url"
+      ],
+      "gaps": [],
+      "narrative_present": true,
+      "narrative_citations_valid": true,
+      "narrative_cited": 31,
+      "narrative_summary": "The URL is assessed as high risk (score 70, level high, verdict reported_malicious, confidence medium) because Urlhaus lists it as malicious with status online and threat type malware_download. Urlhaus also reports Spamhaus DBL as abused_legit_malware and SURBL as not listed. Observed URL features i",
+      "proposals": 1
+    },
+    {
+      "scenario": "suspicious_ip",
+      "target": "45.77.65.66",
+      "seconds": 3.764,
+      "error": null,
+      "llm_calls": 2,
+      "input_tokens": 9467,
+      "output_tokens": 314,
+      "status": "awaiting_review",
+      "verdict": "reported_malicious",
+      "level": "high",
+      "score": 70,
+      "evidence_items": 27,
+      "evidence_kinds": [
+        "knowledge",
+        "llm_inference",
+        "observation",
+        "verified_intel"
+      ],
+      "knowledge_passages": 5,
+      "tool_calls": [
+        "ip"
+      ],
+      "gaps": [],
+      "narrative_present": true,
+      "narrative_citations_valid": true,
+      "narrative_cited": 6,
+      "narrative_summary": "The public IP is assessed as high risk (score 70, level high, verdict reported_malicious, confidence medium) because AbuseIPDB lists it with an abuse confidence score of 87 and 12 total reports within the last 90 days. This conflicts with URLhaus, which did not list the IP. The assessment is based o",
+      "proposals": 1
+    },
+    {
+      "scenario": "benign_domain",
+      "target": "example.org",
+      "seconds": 3.48,
+      "error": null,
+      "llm_calls": 2,
+      "input_tokens": 7973,
+      "output_tokens": 388,
+      "status": "completed",
+      "verdict": "no_listing_found",
+      "level": "unknown",
+      "score": 0,
+      "evidence_items": 25,
+      "evidence_kinds": [
+        "knowledge",
+        "observation",
+        "verified_intel"
+      ],
+      "knowledge_passages": 5,
+      "tool_calls": [
+        "domain"
+      ],
+      "gaps": [
+        "AI narrative discarded: it contradicts the computed risk assessment"
+      ],
+      "narrative_present": false,
+      "narrative_citations_valid": false,
+      "narrative_cited": 0,
+      "narrative_summary": null,
+      "proposals": 0
+    }
+  ]
+}
