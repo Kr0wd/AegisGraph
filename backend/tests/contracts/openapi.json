@@ -523,9 +523,9 @@
           }
         },
         "required": [
-          "id",
           "type",
-          "value"
+          "value",
+          "id"
         ],
         "title": "GraphNode",
         "type": "object"
@@ -594,6 +594,50 @@
         "title": "Health",
         "type": "object"
       },
+      "IndicatorDetail": {
+        "additionalProperties": true,
+        "properties": {
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "value"
+        ],
+        "title": "IndicatorDetail",
+        "type": "object"
+      },
+      "IndicatorResponse": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "indicator": {
+            "$ref": "#/components/schemas/IndicatorDetail"
+          },
+          "relationships": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            },
+            "title": "Relationships",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "indicator",
+          "relationships"
+        ],
+        "title": "IndicatorResponse",
+        "type": "object"
+      },
       "IngestRequest": {
         "properties": {
           "indicators": {
@@ -618,6 +662,45 @@
           "indicators"
         ],
         "title": "IngestRequest",
+        "type": "object"
+      },
+      "IngestResponse": {
+        "properties": {
+          "indicators_added": {
+            "title": "Indicators Added",
+            "type": "integer"
+          },
+          "indicators_duplicate": {
+            "title": "Indicators Duplicate",
+            "type": "integer"
+          },
+          "indicators_rejected": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedItem"
+            },
+            "title": "Indicators Rejected",
+            "type": "array"
+          },
+          "relationships_added": {
+            "title": "Relationships Added",
+            "type": "integer"
+          },
+          "relationships_rejected": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedItem"
+            },
+            "title": "Relationships Rejected",
+            "type": "array"
+          }
+        },
+        "required": [
+          "indicators_added",
+          "indicators_duplicate",
+          "indicators_rejected",
+          "relationships_added",
+          "relationships_rejected"
+        ],
+        "title": "IngestResponse",
         "type": "object"
       },
       "InvestigateRequest": {
@@ -1270,6 +1353,24 @@
         "title": "Ready",
         "type": "object"
       },
+      "RejectedItem": {
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "error"
+        ],
+        "title": "RejectedItem",
+        "type": "object"
+      },
       "RelatedNode": {
         "properties": {
           "hops": {
@@ -1673,8 +1774,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Get Indicator Api Indicators  Indicator Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/IndicatorResponse"
                 }
               }
             },
@@ -1712,8 +1812,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Ingest Api Ingest Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/IngestResponse"
                 }
               }
             },

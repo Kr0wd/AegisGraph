@@ -22,7 +22,20 @@ class IngestRequest(BaseModel):
     relationships: list[Relationship] = Field(default=[], max_length=1000)
 
 
-@router.post("/ingest", dependencies=[Depends(require_ingest_role)])
+class RejectedItem(BaseModel):
+    index: int
+    error: str
+
+
+class IngestResponse(BaseModel):
+    indicators_added: int
+    indicators_duplicate: int
+    indicators_rejected: list[RejectedItem]
+    relationships_added: int
+    relationships_rejected: list[RejectedItem]
+
+
+@router.post("/ingest", response_model=IngestResponse, dependencies=[Depends(require_ingest_role)])
 def ingest(req: IngestRequest, graph: GraphStore = Depends(get_graph)) -> dict:
     valid, rejected = parse_feed(req.indicators)
     added = sum(graph.add_node(i) for i in valid)
@@ -42,7 +55,26 @@ def ingest(req: IngestRequest, graph: GraphStore = Depends(get_graph)) -> dict:
     }
 
 
-@router.get("/indicators/{indicator_id:path}")
+class GraphEdge(BaseModel):
+    source: str
+    relation: str
+    target: str
+
+
+class IndicatorDetail(BaseModel):
+    # Indicator kinds carry different extra fields (algorithm, aliases, ...), so those pass through.
+    model_config = ConfigDict(extra="allow")
+    type: str
+    value: str
+
+
+class IndicatorResponse(BaseModel):
+    id: str
+    indicator: IndicatorDetail
+    relationships: list[GraphEdge]
+
+
+@router.get("/indicators/{indicator_id:path}", response_model=IndicatorResponse)
 def get_indicator(indicator_id: str, graph: GraphStore = Depends(get_graph)) -> dict:
     key = key_or_422(indicator_id)
     node = graph.get_node(key)
@@ -56,18 +88,8 @@ def get_indicator(indicator_id: str, graph: GraphStore = Depends(get_graph)) -> 
     return {"id": f"{key[0]}:{key[1]}", "indicator": node.model_dump(), "relationships": rels}
 
 
-class GraphNode(BaseModel):
-    # Indicator kinds carry different extra fields (algorithm, aliases, ...), so those pass through.
-    model_config = ConfigDict(extra="allow")
+class GraphNode(IndicatorDetail):
     id: str
-    type: str
-    value: str
-
-
-class GraphEdge(BaseModel):
-    source: str
-    relation: str
-    target: str
 
 
 class GraphSnapshotResponse(BaseModel):
