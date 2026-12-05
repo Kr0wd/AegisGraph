@@ -35,7 +35,7 @@ def test_observe_is_deterministic_graph_data():
         ("domain:evil.test", "resolves_to", "ip:203.0.113.7"),
         ("hash:d41d8cd98f00b204e9800998ecf8427e", "communicates_with", "ip:203.0.113.7"),
     }
-    assert o.details["value"] == "203.0.113.7"
+    assert o.details.value == "203.0.113.7"
     assert observe(make_graph(), key_of(ABSENT), 1).in_graph is False
 
 

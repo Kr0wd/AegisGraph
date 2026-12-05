@@ -56,6 +56,7 @@ from app.features import extract_features
 from app.ingest.submission import Submission, parse_submission
 from app.intel import lookup_all
 from app.intel.base import IntelResult, Provider
+from app.models import SubmissionSummary
 from app.rag import Passage, passage_evidence, query_for
 from app.rag.retrieve import TOPICS
 from app.risk import RiskAssessment
@@ -152,7 +153,7 @@ class AgentReport(BaseModel):
     run_id: UUID
     status: Literal["awaiting_review", "completed"]
     risk: RiskAssessment  # computed by app.risk from verified intel only; the model never sets it
-    submission: dict  # kind, redacted target, host class, flags: never an email local part
+    submission: SubmissionSummary  # kind, redacted target, host class, flags: never an email local part
     evidence: list[CitedEvidence]
     narrative: Narrative | None
     proposals: list[ProposalDraft]

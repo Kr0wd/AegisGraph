@@ -69,8 +69,7 @@
             "type": "string"
           },
           "submission": {
-            "title": "Submission",
-            "type": "object"
+            "$ref": "#/components/schemas/SubmissionSummary"
           },
           "tool_calls": {
             "items": {
@@ -483,6 +482,35 @@
         "title": "EvidenceSummary",
         "type": "object"
       },
+      "FeedRecord": {
+        "additionalProperties": true,
+        "properties": {
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "FeedRecord",
+        "type": "object"
+      },
       "GraphEdge": {
         "properties": {
           "relation": {
@@ -642,7 +670,7 @@
         "properties": {
           "indicators": {
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/FeedRecord"
             },
             "maxItems": 1000,
             "title": "Indicators",
@@ -788,13 +816,12 @@
           "report": {
             "anyOf": [
               {
-                "type": "object"
+                "$ref": "#/components/schemas/StoredReport"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Report"
+            ]
           },
           "severity": {
             "anyOf": [
@@ -1031,9 +1058,8 @@
         "description": "Facts read directly from the graph. Never produced by the model.",
         "properties": {
           "details": {
-            "default": {},
-            "title": "Details",
-            "type": "object"
+            "$ref": "#/components/schemas/FeedRecord",
+            "default": {}
           },
           "evidence": {
             "default": [],
@@ -1570,6 +1596,61 @@
         "title": "RunStatus",
         "type": "object"
       },
+      "StoredReport": {
+        "additionalProperties": true,
+        "description": "A stored report: an InvestigationReport (workflow, observed, ...) or an AgentReport (run_id, risk, ...).",
+        "properties": {
+          "gaps": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gaps"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "workflow": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow"
+          }
+        },
+        "title": "StoredReport",
+        "type": "object"
+      },
       "SubmissionRequest": {
         "properties": {
           "target": {
@@ -1584,6 +1665,38 @@
           "target"
         ],
         "title": "SubmissionRequest",
+        "type": "object"
+      },
+      "SubmissionSummary": {
+        "additionalProperties": true,
+        "properties": {
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "host_class": {
+            "title": "Host Class",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "target",
+          "host_class",
+          "flags"
+        ],
+        "title": "SubmissionSummary",
         "type": "object"
       },
       "TokenInfo": {

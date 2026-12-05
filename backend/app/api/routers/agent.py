@@ -15,6 +15,7 @@ from app.api.deps import get_agent, get_agent_slots, get_conn, require_user
 from app.db import repo
 from app.db.users import AuthUser
 from app.ingest.submission import MAX_INPUT, SubmissionError
+from app.models import StoredReport
 
 router = APIRouter()
 
@@ -31,7 +32,7 @@ class InvestigationSummary(BaseModel):
 
 
 class InvestigationDetail(InvestigationSummary):
-    report: dict | None
+    report: StoredReport | None
 
 
 @router.get("/investigations", response_model=list[InvestigationSummary])

@@ -2,11 +2,43 @@ import ipaddress
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 _DOMAIN = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _CVE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 _HASH_LEN = {32: "md5", 40: "sha1", 64: "sha256"}
+
+
+class Passthrough(BaseModel):
+    """A record whose known fields are typed for the OpenAPI contract but whose other keys pass through untouched.
+    Declared fields that were never set are left out when serialized, so no key is added, dropped or altered."""
+
+    model_config = ConfigDict(extra="allow")
+
+    @model_serializer(mode="wrap")
+    def _only_set(self, handler):
+        return {k: v for k, v in handler(self).items() if k not in type(self).model_fields or k in self.model_fields_set}
+
+
+class FeedRecord(Passthrough):
+    type: str | None = None
+    value: str | None = None
+
+
+class StoredReport(Passthrough):
+    """A stored report: an InvestigationReport (workflow, observed, ...) or an AgentReport (run_id, risk, ...)."""
+
+    workflow: str | None = None
+    run_id: str | None = None
+    status: str | None = None
+    gaps: list[str] | None = None
+
+
+class SubmissionSummary(Passthrough):
+    kind: str
+    target: str
+    host_class: str
+    flags: list[str]
 
 
 class IPAddress(BaseModel):

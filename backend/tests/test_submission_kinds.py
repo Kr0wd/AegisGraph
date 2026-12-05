@@ -133,7 +133,7 @@ def test_a_listed_hash_is_reported_with_provenance_and_drafts_no_host_block():
     intel = [c.item for c in r.evidence if c.item.kind == "verified_intel"]
     assert {i.source for i in intel} == {"urlhaus"} and any(i.name == "listed" and i.value is True for i in intel)
     assert r.risk.verdict == "reported_malicious" and r.proposals == []  # a proposal targets a public host
-    assert r.submission["kind"] == "hash" and r.submission["target"] == MD5
+    assert r.submission.kind == "hash" and r.submission.target == MD5
     assert {h.provider: h.origin for h in r.provider_health} == {"urlhaus": "live"}
 
 
@@ -154,7 +154,7 @@ def test_cve_and_actor_runs_carry_features_and_gaps_but_no_verdict_evidence(raw)
     kinds = {c.item.kind for c in r.evidence}
     assert kinds == {"observation"} and "no threat-intel provider covers this kind of indicator" in r.gaps
     assert r.risk.verdict not in ("reported_malicious", "no_listing_found") and r.proposals == []
-    assert r.submission["host_class"] == "not_applicable"
+    assert r.submission.host_class == "not_applicable"
 
 
 # ---------------------------------------------------------------- API

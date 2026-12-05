@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.models import FeedRecord
+
 Severity = Literal["low", "medium", "high", "unknown"]
 
 
@@ -24,7 +26,7 @@ class Observed(BaseModel):
     origin: Literal["graph"] = "graph"
     indicator: str
     in_graph: bool
-    details: dict = {}
+    details: FeedRecord = FeedRecord()
     related: list[RelatedNode] = []
     evidence: list[Evidence] = []
 

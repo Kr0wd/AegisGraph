@@ -141,7 +141,7 @@ def test_the_report_and_prompt_never_contain_the_email_address():
     llm = FakeLLM(answer())
     r = agent(llm=llm)[0].start("alice.secret@example.test", ALICE)
     blob = r.model_dump_json() + json.dumps(llm.calls, default=str)
-    assert "alice.secret" not in blob and r.submission["target"] == "***@example.test"
+    assert "alice.secret" not in blob and r.submission.target == "***@example.test"
 
 
 # ---- tool restrictions ---------------------------------------------------------------------------------------------

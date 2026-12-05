@@ -7,6 +7,7 @@ from app.api.deps import get_graph, require_ingest_role
 from app.api.ids import MAX_ID, key_or_422, parse_id
 from app.graph.store import GraphStore, key_of
 from app.ingest.parser import parse_feed
+from app.models import FeedRecord
 
 router = APIRouter()
 
@@ -18,7 +19,7 @@ class Relationship(BaseModel):
 
 
 class IngestRequest(BaseModel):
-    indicators: list[dict] = Field(max_length=1000)
+    indicators: list[FeedRecord] = Field(max_length=1000)
     relationships: list[Relationship] = Field(default=[], max_length=1000)
 
 
@@ -37,7 +38,7 @@ class IngestResponse(BaseModel):
 
 @router.post("/ingest", response_model=IngestResponse, dependencies=[Depends(require_ingest_role)])
 def ingest(req: IngestRequest, graph: GraphStore = Depends(get_graph)) -> dict:
-    valid, rejected = parse_feed(req.indicators)
+    valid, rejected = parse_feed([i.model_dump() for i in req.indicators])
     added = sum(graph.add_node(i) for i in valid)
 
     rels_added, rels_rejected = 0, []
