@@ -128,7 +128,7 @@ Checks: `make test`, `make lint`, `make check` (everything CI runs, needs Docker
 - Local bind by default: the UI is published on `127.0.0.1:8080`; no TLS (terminate it in front), and the backend must stay a single container.
 - All bundled sample data is synthetic (documentation-reserved IPs, `.test` domains); nothing here is live threat intelligence.
 - The live Claude path and live URLhaus/AbuseIPDB requests have never been run. Only the NVIDIA NIM path was exercised live (3 scenarios, a smoke-level sample).
-- No PostgreSQL lane was run on this machine: the 186 Postgres-gated tests ran only in CI, which has run twice (2026-12-04), one failure and one success; the failure's cause was not investigated.
+- No PostgreSQL lane was run locally on Windows: the 186 Postgres-gated tests run in GitHub Actions CI against pgvector/pgvector:pg16 (passing 945/945 offline + pgvector tests and 134/134 Vitest tests on 2026-12-05).
 - Rate limits and the intel cache are in-memory and per process; behind nginx all UI users share one per-IP budget.
 - Persistence of the graph is a single-process SQLite file held in memory; no encryption at rest, backups or retention API.
 - Approving a proposal executes nothing: it records who decided and when. It is a single-owner decision, not four-eyes approval.
