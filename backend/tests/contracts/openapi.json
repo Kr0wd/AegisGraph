@@ -69,7 +69,6 @@
             "type": "string"
           },
           "submission": {
-            "additionalProperties": true,
             "title": "Submission",
             "type": "object"
           },
@@ -109,6 +108,9 @@
           "origin": {
             "const": "ai",
             "default": "ai",
+            "enum": [
+              "ai"
+            ],
             "title": "Origin",
             "type": "string"
           },
@@ -481,6 +483,77 @@
         "title": "EvidenceSummary",
         "type": "object"
       },
+      "GraphEdge": {
+        "properties": {
+          "relation": {
+            "title": "Relation",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "relation",
+          "target"
+        ],
+        "title": "GraphEdge",
+        "type": "object"
+      },
+      "GraphNode": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "value"
+        ],
+        "title": "GraphNode",
+        "type": "object"
+      },
+      "GraphSnapshotResponse": {
+        "properties": {
+          "edges": {
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            },
+            "title": "Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes",
+          "edges"
+        ],
+        "title": "GraphSnapshotResponse",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -506,6 +579,9 @@
           },
           "status": {
             "const": "ok",
+            "enum": [
+              "ok"
+            ],
             "title": "Status",
             "type": "string"
           }
@@ -522,7 +598,6 @@
         "properties": {
           "indicators": {
             "items": {
-              "additionalProperties": true,
               "type": "object"
             },
             "maxItems": 1000,
@@ -630,7 +705,6 @@
           "report": {
             "anyOf": [
               {
-                "additionalProperties": true,
                 "type": "object"
               },
               {
@@ -846,6 +920,9 @@
           "origin": {
             "const": "ai",
             "default": "ai",
+            "enum": [
+              "ai"
+            ],
             "title": "Origin",
             "type": "string"
           },
@@ -871,7 +948,6 @@
         "description": "Facts read directly from the graph. Never produced by the model.",
         "properties": {
           "details": {
-            "additionalProperties": true,
             "default": {},
             "title": "Details",
             "type": "object"
@@ -895,6 +971,9 @@
           "origin": {
             "const": "graph",
             "default": "graph",
+            "enum": [
+              "graph"
+            ],
             "title": "Origin",
             "type": "string"
           },
@@ -919,6 +998,9 @@
         "properties": {
           "action": {
             "const": "block_recommendation",
+            "enum": [
+              "block_recommendation"
+            ],
             "title": "Action",
             "type": "string"
           },
@@ -944,6 +1026,9 @@
           "status": {
             "const": "draft",
             "default": "draft",
+            "enum": [
+              "draft"
+            ],
             "title": "Status",
             "type": "string"
           },
@@ -1521,9 +1606,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Graph Snapshot Api Graph Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/GraphSnapshotResponse"
                 }
               }
             },
@@ -1590,7 +1673,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
                   "title": "Response Get Indicator Api Indicators  Indicator Id  Get",
                   "type": "object"
                 }
@@ -1630,7 +1712,6 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
                   "title": "Response Ingest Api Ingest Post",
                   "type": "object"
                 }

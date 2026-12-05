@@ -490,10 +490,8 @@ Measured 2026-12-05 on one Windows machine, with no PostgreSQL or Docker availab
 
 | Suite | Static count | Runner total | Notes |
 |---|---|---|---|
-| Backend (`pytest`) | 485 `def test_` | 758 passed, 1 failed, 187 skipped (946 collected) | parametrization expands one function into many cases; 186 skips need `AEGIS_TEST_POSTGRES_URL` (a disposable `*_test` pgvector database: the DB, token, history, proposals, RAG-store and agent-persistence tests) and 1 needs `AEGIS_TEST_REAL_EMBEDDINGS=1` |
+| Backend (`pytest`) | 485 `def test_` | 759 passed, 0 failed, 187 skipped (946 collected) | parametrization expands one function into many cases; 186 skips need `AEGIS_TEST_POSTGRES_URL` (a disposable `*_test` pgvector database: the DB, token, history, proposals, RAG-store and agent-persistence tests) and 1 needs `AEGIS_TEST_REAL_EMBEDDINGS=1` |
 | Frontend (`vitest`) | 82 `it(`/`test(` | 134 passed (10 files) | 10 `.each` blocks expand to more cases |
-
-The 1 failure, `tests/test_openapi_contract.py::test_openapi_schema_matches_the_contract`, is a contract-drift check: with the installed FastAPI 0.165.0 the `GET /api/graph` response schema gains `additionalProperties: true` that the committed `backend/tests/contracts/openapi.json` lacks. It is a library-version difference, not an application change; it was not changed here. The earlier figure of 750 passed was measured on an older commit.
 
 All LLM tests use mocked clients: no API key or network is needed. Tests for the database, tokens and history run only when `AEGIS_TEST_POSTGRES_URL` points at a **disposable** database whose name ends in `_test` (see `backend/tests/test_db_audit.py`); otherwise they are skipped.
 

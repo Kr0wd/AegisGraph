@@ -1,7 +1,7 @@
 """The indicator graph: ingest, indicator lookup and the whole-graph snapshot."""
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.deps import get_graph, require_ingest_role
 from app.api.ids import MAX_ID, key_or_422, parse_id
@@ -56,7 +56,26 @@ def get_indicator(indicator_id: str, graph: GraphStore = Depends(get_graph)) -> 
     return {"id": f"{key[0]}:{key[1]}", "indicator": node.model_dump(), "relationships": rels}
 
 
-@router.get("/graph")
+class GraphNode(BaseModel):
+    # Indicator kinds carry different extra fields (algorithm, aliases, ...), so those pass through.
+    model_config = ConfigDict(extra="allow")
+    id: str
+    type: str
+    value: str
+
+
+class GraphEdge(BaseModel):
+    source: str
+    relation: str
+    target: str
+
+
+class GraphSnapshotResponse(BaseModel):
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]
+
+
+@router.get("/graph", response_model=GraphSnapshotResponse)
 def get_graph_snapshot(graph: GraphStore = Depends(get_graph)) -> dict:
     """Whole graph: indicator details as nodes, relationships as edges (all ids are '<type>:<value>')."""
     return {

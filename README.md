@@ -121,7 +121,7 @@ Checks: `make test`, `make lint`, `make check` (everything CI runs, needs Docker
 
 | Area | Result | Command |
 |---|---|---|
-| Tests | Backend, no Postgres (2026-12-05): 758 passed, 1 failed, 187 skipped (946 collected; 485 static `def test_`). Frontend: 134 passed (82 `it(`/`test(` plus 10 `.each` blocks). Ruff clean. The 1 failure is `test_openapi_schema_matches_the_contract` (installed FastAPI 0.165.0 adds `additionalProperties: true` to `GET /api/graph`). 186 skips need `AEGIS_TEST_POSTGRES_URL`, 1 needs `AEGIS_TEST_REAL_EMBEDDINGS=1`. See [Tests and checks](docs/REFERENCE.md#tests-and-checks) | `make check` |
+| Tests | Backend, no Postgres (2026-12-05): 759 passed, 0 failed, 187 skipped (946 collected; 485 static `def test_`). Frontend: 134 passed (82 `it(`/`test(` plus 10 `.each` blocks). Ruff clean. 186 skips need `AEGIS_TEST_POSTGRES_URL`, 1 needs `AEGIS_TEST_REAL_EMBEDDINGS=1`. See [Tests and checks](docs/REFERENCE.md#tests-and-checks) | `make check` |
 
 ## Current Scope & Limitations
 
