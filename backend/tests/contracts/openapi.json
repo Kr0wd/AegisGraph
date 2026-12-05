@@ -107,9 +107,6 @@
           "origin": {
             "const": "ai",
             "default": "ai",
-            "enum": [
-              "ai"
-            ],
             "title": "Origin",
             "type": "string"
           },
@@ -607,9 +604,6 @@
           },
           "status": {
             "const": "ok",
-            "enum": [
-              "ok"
-            ],
             "title": "Status",
             "type": "string"
           }
@@ -1030,9 +1024,6 @@
           "origin": {
             "const": "ai",
             "default": "ai",
-            "enum": [
-              "ai"
-            ],
             "title": "Origin",
             "type": "string"
           },
@@ -1080,9 +1071,6 @@
           "origin": {
             "const": "graph",
             "default": "graph",
-            "enum": [
-              "graph"
-            ],
             "title": "Origin",
             "type": "string"
           },
@@ -1107,9 +1095,6 @@
         "properties": {
           "action": {
             "const": "block_recommendation",
-            "enum": [
-              "block_recommendation"
-            ],
             "title": "Action",
             "type": "string"
           },
@@ -1135,9 +1120,6 @@
           "status": {
             "const": "draft",
             "default": "draft",
-            "enum": [
-              "draft"
-            ],
             "title": "Status",
             "type": "string"
           },
